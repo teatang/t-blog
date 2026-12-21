@@ -1,0 +1,979 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>WXT 浏览器扩展开发详解 | 1024 维度</title><meta name="author" content="TeaTang"><meta name="copyright" content="TeaTang"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="WXT (Web Extension Tools) 是一个基于 Vite 构建的下一代开源浏览器扩展开发框架。它借鉴了 Nuxt 的开发体验，通过基于文件系统的入口约定、自动化的 Manifest 生成、原生 TypeScript 支持以及跨浏览器（MV2&#x2F;MV3）构建管线，解决了传统浏览器扩展开发中的工程化痛点。  核心定位：WXT 旨在将现代前端工程化（HMR 热更新、自动导入、模">
+<meta property="og:type" content="article">
+<meta property="og:title" content="WXT 浏览器扩展开发详解">
+<meta property="og:url" content="https://blog.tbf1211.xx.kg/4bb51d24f26c/index.html">
+<meta property="og:site_name" content="1024 维度">
+<meta property="og:description" content="WXT (Web Extension Tools) 是一个基于 Vite 构建的下一代开源浏览器扩展开发框架。它借鉴了 Nuxt 的开发体验，通过基于文件系统的入口约定、自动化的 Manifest 生成、原生 TypeScript 支持以及跨浏览器（MV2&#x2F;MV3）构建管线，解决了传统浏览器扩展开发中的工程化痛点。  核心定位：WXT 旨在将现代前端工程化（HMR 热更新、自动导入、模">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-25.jpg">
+<meta property="article:published_time" content="2026-04-29T22:24:00.000Z">
+<meta property="article:modified_time" content="2026-12-21T14:44:43.545Z">
+<meta property="article:author" content="TeaTang">
+<meta property="article:tag" content="前端技术">
+<meta property="article:tag" content="2026">
+<meta property="article:tag" content="浏览器扩展">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-25.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "WXT 浏览器扩展开发详解",
+  "url": "https://blog.tbf1211.xx.kg/4bb51d24f26c/",
+  "image": "https://blog.tbf1211.xx.kg/img/cover/default_cover-25.jpg",
+  "datePublished": "2026-04-29T22:24:00.000Z",
+  "dateModified": "2026-12-21T14:44:43.545Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "TeaTang",
+      "url": "https://blog.tbf1211.xx.kg"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon-1.ico"><link rel="canonical" href="https://blog.tbf1211.xx.kg/4bb51d24f26c/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//fonts.googleapis.com" crossorigin=""/><meta name="google-site-verification" content="NdIUXAOVyGnnBhcrip0ksCawbdAzT0hlBZDE9u4jx6k"/><meta name="msvalidate.01" content="567E47D75E8DCF1282B9623AD914701E"/><meta name="baidu-site-verification" content="code-pE5rnuxcfD"/><link rel="stylesheet" href="/css/index.css?v=5.7.3"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const hour = new Date().getHours()
+          const start = 6
+          const end = 7
+          const isNight =
+            start < end
+                ? hour < start || hour >= end
+                : hour >= start || hour < end
+          if (theme === undefined) isNight ? activateDarkMode() : activateLightMode()
+          else theme === 'light' ? activateLightMode() : activateDarkMode()
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Titillium+Web&amp;display=swap" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":false,"top_n_per_article":1,"unescape":false,"pagination":{"enable":true,"hitsPerPage":8},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":400,"highlightFullpage":true,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: true,
+    post: true
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: {"limitCount":150,"languages":{"author":"作者: TeaTang","link":"链接: ","source":"来源: 1024 维度","info":"著作权归作者所有。商业转载请联系作者获得授权，非商业转载请注明出处。"}},
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.1/dist/infinitegrid.min.js',
+    buttonText: '加载更多',
+    errorText: '画廊加载失败'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: true,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'WXT 浏览器扩展开发详解',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="preconnect" href="https://jsd.012700.xyz"><link href="/self/btf.css" rel="stylesheet"><meta name="generator" content="Hexo 7.3.0"><link rel="alternate" href="/atom.xml" title="1024 维度" type="application/atom+xml">
+</head><body><script>window.__TAG_DATA__={"2023":197,"2024":195,"2025":230,"2026":88,"REALITY":1,"算法":6,"限流算法":1,"JDBC":3,"几何":2,"闭包":4,"CN2":1,"代理协议":15,"Grafana":3,"lxml":1,"WebGL":4,"内存泄漏":4,"NIO":3,"LLM":32,"TanStackQuery":1,"XML":1,"原型链":1,"STUN":1,"ESP-IDF":2,"VMess":1,"CI/CD":20,"UDP":3,"协程":1,"数据监控":4,"名著":6,"构图":2,"网络设备":3,"异步编程":7,"图像处理":1,"Promise":6,"Godot":3,"PayFi":2,"虚拟机":3,"Unicode":2,"网络爬虫":2,"代码质量":4,"TUIC":1,"ETH":4,"Telegram":1,"Node.js":10,"TCP":2,"Golang":83,"OpenCV":1,"Pandas":1,"并发编程":14,"编程技巧":7,"GitHub":3,"跨域":1,"硬件编程":32,"反盗版":1,"AWS":1,"世纪难题":1,"中间件":8,"Java":40,"分布式":1,"符号语法":4,"装饰器":1,"游戏开发":5,"Vercel":4,"BaaS":1,"提示词":1,"性能优化":2,"FRP":1,"指针":1,"医学知识":24,"Scala":5,"简谱":3,"单词记忆":18,"数学":4,"循环依赖":2,"疫苗":3,"Serverless":14,"语言版本":6,"数据结构":15,"Hyper-V":2,"TLS":5,"向量":8,"去中心化":13,"身份验证":1,"ORM":6,"DHCP":1,"Docker":10,"RAID":2,"HLS":3,"Netlify":1,"网络编程":1,"NumPy":2,"GUI":1,"WebSocket":2,"Prometheus":4,"NAS":6,"Python":41,"Pydantic":1,"Arduino":3,"进程管理":3,"NoSQL":1,"VLESS":3,"AS4837/AS9929":1,"P2P":1,"log":1,"Beautiful Soup":1,"英语学习":18,"Makefile":3,"goroutine":16,"匹配模式":1,"网络安全":24,"编码规范":32,"SQLite":1,"区块链":13,"Rust":25,"编程规范":2,"科学计算":1,"Three.js":2,"开发工具":35,"KCP":1,"防火墙":3,"身份认证":4,"帧率":1,"对称加密":3,"Cloudflare":3,"传统医学":2,"SQL":1,"Web3.0":13,"Lint":4,"随机数":2,"JavaScript":49,"Spring":2,"macOS":20,"Server":5,"加密算法":11,"程序设计":107,"WebAssembly":1,"Markdown":4,"PostCSS":1,"Next.js":3,"设计模式":2,"API":3,"MySQL":4,"云服务":17,"cache":2,"负载均衡":2,"AI":46,"WebView":1,"Lean":1,"RPC":2,"开源协议":1,"Ai":1,"ANN":5,"电子元件":6,"Kubernetes":1,"CMI":1,"信息技术":2,"Ubuntu":1,"Nginx":2,"非对称加密":1,"艺术":11,"测试":8,"心理学":2,"React":8,"gRPC":1,"嵌入式系统":32,"Loki":2,"Redis":4,"硬件协议":6,"PostgreSQL":3,"Requests":1,"包管理":8,"HTML":7,"ESP32单片机":10,"微服务":3,"产后知识":12,"编码解码":2,"元编程":3,"JVM":2,"Electron":1,"认证":1,"TailwindCSS":1,"数据校验":3,"HTTP":7,"音乐":11,"Shell":5,"Web":4,"HTTPS":2,"逆向工程":2,"哈希算法":3,"项目构建":31,"TresJS":1,"数据处理":2,"拥塞控制算法":1,"大数据":1,"依赖注入":1,"PHP":8,"HTMX":1,"编程语法":24,"Windows":9,"网络技术":38,"容器技术":5,"UUID":2,"源码分析":1,"Sass":1,"GC":5,"桌面开发":3,"泛型":5,"Vite":2,"Metasploit":3,"Monorepo":2,"RTSP":1,"代码生成":7,"Cron":2,"Msfvenom":1,"OAuth2.0":1,"Linux":26,"Axios":1,"分布式系统":10,"Gateway":1,"Vue":11,"Web技术":17,"WebDAV":1,"TCP/IP":1,"计算机视觉":8,"Stylus":1,"Solr":2,"比特币":1,"GDScript":3,"消息队列":1,"哈希表":3,"Flutter":1,"Pinia":2,"重放攻击":1,"文件系统":4,"爬虫":2,"模板引擎":2,"SOCKS5":1,"命令行":15,"现代医学":5,"游戏技术":1,"学习技巧":5,"Gin":1,"计算机网络":128,"前端技术":95,"NAT":1,"WSL2":1,"Trojan":1,"DNS":1,"渗透测试":5,"数据库":6,"儿童教育":7,"移动开发":5,"TypeScript":12,"乐理":11,"Web影音":5,"Less":1,"Git":11,"LangChain":8,"硬件相关":7,"C/C++":2,"Shadowsocks":1,"Hysteria2":2,"电影":3,"CSS":9,"AEAD":1,"网络协议":40,"编程范式":14,"函数式编程":5,"浏览器扩展":1,"XPath":1};</script><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">716</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">270</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">105</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg fixed" id="page-header" style="background-image: url(/img/cover/default_cover-25.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">1024 维度</span></a><a class="nav-page-title" href="/"><span class="site-name">WXT 浏览器扩展开发详解</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">WXT 浏览器扩展开发详解</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-04-29T22:24:00.000Z" title="发表于 2026-04-30 06:24:00">2026-04-30</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E5%89%8D%E7%AB%AF%E6%8A%80%E6%9C%AF/">前端技术</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E5%89%8D%E7%AB%AF%E6%8A%80%E6%9C%AF/%E6%B5%8F%E8%A7%88%E5%99%A8%E6%89%A9%E5%B1%95/">浏览器扩展</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">2784</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>12 分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p><strong>WXT (Web Extension Tools)</strong> 是一个基于 <strong>Vite</strong> 构建的下一代开源浏览器扩展开发框架。它借鉴了 Nuxt 的开发体验，通过<strong>基于文件系统的入口约定</strong>、<strong>自动化的 Manifest 生成</strong>、<strong>原生 TypeScript 支持</strong>以及<strong>跨浏览器（MV2&#x2F;MV3）构建管线</strong>，解决了传统浏览器扩展开发中的工程化痛点。</p>
+</blockquote>
+<div class="note info flat"><p>核心定位：WXT 旨在将现代前端工程化（HMR 热更新、自动导入、模块化构建）无缝引入浏览器扩展生态，使开发者能够以编写现代 Web 应用的方式构建跨浏览器的高性能扩展程序。</p>
+</div>
+
+<hr>
+<h2 id="一、为什么需要-WXT？"><a href="#一、为什么需要-WXT？" class="headerlink" title="一、为什么需要 WXT？"></a>一、为什么需要 WXT？</h2><p>在传统的浏览器扩展（Web Extension）开发中，开发者通常面临以下工程化障碍：</p>
+<ol>
+<li><strong>Manifest 维护繁琐</strong>：需要手动编写并同步 <code>manifest.json</code> 中的权限、脚本路径、图标与匹配规则，且 Chrome（强制 MV3）与 Firefox&#x2F;Safari（对 MV2&#x2F;MV3 的支持差异）配置存在割裂。</li>
+<li><strong>开发调试体验差</strong>：原生扩展缺乏模块热替换（HMR），修改 Popup 页面或 Content Script 后往往需要手动在 <code>chrome://extensions</code> 中点击重新加载并刷新目标网页。</li>
+<li><strong>上下文隔离与通信复杂</strong>：扩展包含 Background、Content Script、Popup、Options 等多个独立运行环境，缺乏统一的类型安全通信与持久化存储抽象。</li>
+<li><strong>样式污染风险</strong>：向宿主网页注入 UI 时，宿主页面的全局 CSS 与扩展 UI 样式极易相互干扰。</li>
+</ol>
+<h3 id="主流扩展开发方案对比"><a href="#主流扩展开发方案对比" class="headerlink" title="主流扩展开发方案对比"></a>主流扩展开发方案对比</h3><table>
+<thead>
+<tr>
+<th align="left">特性维度</th>
+<th align="left">原生开发 (Vanilla)</th>
+<th align="left">CRXJS (Vite 插件)</th>
+<th align="left">Plasmo</th>
+<th align="left">WXT</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>底层构建器</strong></td>
+<td align="left">无 &#x2F; 手动配置 Webpack</td>
+<td align="left">Vite</td>
+<td align="left">Parcel</td>
+<td align="left">Vite</td>
+</tr>
+<tr>
+<td align="left"><strong>UI 框架支持</strong></td>
+<td align="left">原生 JS &#x2F; 需自行配置</td>
+<td align="left">Vue &#x2F; React &#x2F; Svelte 等</td>
+<td align="left">强绑定 React (其他需折腾)</td>
+<td align="left">框架无关 (官方支持 Vue&#x2F;React&#x2F;Svelte&#x2F;Solid)</td>
+</tr>
+<tr>
+<td align="left"><strong>入口管理</strong></td>
+<td align="left">手动在 Manifest 声明</td>
+<td align="left">读取 Manifest 反向解析</td>
+<td align="left">基于文件系统约定</td>
+<td align="left">基于文件系统约定 (<code>entrypoints/</code>)</td>
+</tr>
+<tr>
+<td align="left"><strong>Manifest 管理</strong></td>
+<td align="left">手动维护 JSON</td>
+<td align="left">手动维护 JSON</td>
+<td align="left"><code>package.json</code> + 自动生成</td>
+<td align="left"><code>wxt.config.ts</code> + 自动生成</td>
+</tr>
+<tr>
+<td align="left"><strong>跨浏览器构建</strong></td>
+<td align="left">需多套配置文件</td>
+<td align="left">主要面向 Chromium</td>
+<td align="left">支持多目标但配置较封闭</td>
+<td align="left">原生支持 Chrome &#x2F; Firefox &#x2F; Edge &#x2F; Safari</td>
+</tr>
+<tr>
+<td align="left"><strong>Content UI 隔离</strong></td>
+<td align="left">需手动创建 Shadow DOM</td>
+<td align="left">需手动处理</td>
+<td align="left">内置 CSUI (Shadow DOM)</td>
+<td align="left">内置 <code>createShadowRootUi</code> 等三种模式</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="二、核心概念与架构原理"><a href="#二、核心概念与架构原理" class="headerlink" title="二、核心概念与架构原理"></a>二、核心概念与架构原理</h2><h3 id="2-1-关键概念定义"><a href="#2-1-关键概念定义" class="headerlink" title="2.1 关键概念定义"></a>2.1 关键概念定义</h3><ul>
+<li><strong>Entrypoint（入口点）</strong>：扩展程序中具有独立执行上下文或独立页面的文件模块（如后台脚本、内容脚本、弹出页等）。WXT 通过扫描 <code>entrypoints/</code> 目录自动识别入口类型。</li>
+<li><strong>Manifest V2 &#x2F; V3（扩展清单规范）</strong>：浏览器用于描述扩展权限、后台执行模型（MV2 为持久化 Background Page，MV3 为事件驱动的 Service Worker）及资源访问策略的核心规范。</li>
+<li><strong>Shadow DOM 隔离</strong>：一种 Web Components 标准技术，允许将独立的 DOM 树与样式作用域附加到宿主元素上，防止扩展注入的 UI 被宿主网页的 CSS 破坏。</li>
+<li><strong>HMR（Hot Module Replacement，热模块替换）</strong>：在扩展开发模式下，当修改 UI 页面代码时无需刷新整个扩展即可实时更新界面状态。</li>
+</ul>
+<h3 id="2-2-构建管线与运行架构"><a href="#2-2-构建管线与运行架构" class="headerlink" title="2.2 构建管线与运行架构"></a>2.2 构建管线与运行架构</h3><p>WXT 在构建阶段会扫描 <code>entrypoints/</code> 目录并结合 <code>wxt.config.ts</code> 的配置，通过 Vite 为不同上下文分别编译打包，最终输出符合目标浏览器规范的产物目录：</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    
+flowchart TD
+    %% 1. 输入层
+    subgraph Input [&quot;配置与入口&quot;]
+        direction TB
+        A[&quot;entrypoints&#x2F; 入口目录&quot;]
+        B[&quot;wxt.config.ts 配置文件&quot;]
+    end
+
+    %% 2. 核心处理层
+    C[&quot;WXT 核心编译器&quot;]
+    D[&quot;Vite 构建管线&quot;]
+
+    %% 3. 编译任务层
+    subgraph Build [&quot;并行编译与生成&quot;]
+        direction TB
+        E[&quot;动态生成 manifest.json&quot;]
+        F[&quot;编译 Background Service Worker&quot;]
+        G[&quot;编译 Content Scripts (IIFE&#x2F;ESM)&quot;]
+        H[&quot;编译 Popup &#x2F; Options &#x2F; SidePanel&quot;]
+    end
+
+    %% 4. 输出层
+    subgraph Output [&quot;多端产物输出&quot;]
+        direction TB
+        I[&quot;.output&#x2F;chrome-mv3 (Chrome 产物)&quot;]
+        J[&quot;.output&#x2F;firefox-mv2 (Firefox 产物)&quot;]
+    end
+
+    %% 连接关系
+    A &amp; B --&gt; C
+    C --&gt; D
+    D --&gt; Build
+    Build --&gt; I &amp; J
+
+    %% 样式定义（适配深色 UI）
+    classDef inputNode fill:#1e293b,stroke:#38bdf8,stroke-width:1.5px,color:#e0f2fe,rx:6,ry:6
+    classDef coreNode fill:#312e81,stroke:#818cf8,stroke-width:2px,color:#e0e7ff,rx:6,ry:6
+    classDef buildNode fill:#064e3b,stroke:#34d399,stroke-width:1.5px,color:#d1fae5,rx:6,ry:6
+    classDef outputNode fill:#451a03,stroke:#fbbf24,stroke-width:1.5px,color:#fef3c7,rx:6,ry:6
+
+    %% 应用节点样式
+    class A,B inputNode
+    class C,D coreNode
+    class E,F,G,H buildNode
+    class I,J outputNode
+
+    %% 子图容器样式（透明&#x2F;微弱背景 + 虚线边框）
+    style Input fill:#0f172a,stroke:#334155,stroke-dasharray: 4 4,color:#94a3b8
+    style Build fill:#0f172a,stroke:#334155,stroke-dasharray: 4 4,color:#94a3b8
+    style Output fill:#0f172a,stroke:#334155,stroke-dasharray: 4 4,color:#94a3b8
+
+  </pre></div>
+
+<hr>
+<h2 id="三、项目初始化与目录结构"><a href="#三、项目初始化与目录结构" class="headerlink" title="三、项目初始化与目录结构"></a>三、项目初始化与目录结构</h2><h3 id="3-1-初始化项目"><a href="#3-1-初始化项目" class="headerlink" title="3.1 初始化项目"></a>3.1 初始化项目</h3><p>通过官方脚手架 CLI 可快速创建支持 TypeScript、Vue 或 React 的 WXT 工程：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">npx wxt@latest init my-extension</span><br><span class="line"><span class="built_in">cd</span> my-extension</span><br><span class="line">npm install</span><br></pre></td></tr></table></figure>
+
+<h3 id="3-2-标准目录约定"><a href="#3-2-标准目录约定" class="headerlink" title="3.2 标准目录约定"></a>3.2 标准目录约定</h3><figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line">my-extension/</span><br><span class="line">├── assets/               # 需经 Vite 处理的静态资源（CSS、图片等）</span><br><span class="line">├── components/           # 可复用的 UI 组件（默认支持自动导入）</span><br><span class="line">├── entrypoints/          # 【核心】扩展入口点目录</span><br><span class="line">│   ├── background.ts     # 后台脚本 (Service Worker)</span><br><span class="line">│   ├── content.ts        # 内容脚本 (注入到网页中)</span><br><span class="line">│   ├── popup/            # 弹出窗口页面</span><br><span class="line">│   │   ├── index.html</span><br><span class="line">│   │   ├── main.ts</span><br><span class="line">│   │   └── App.vue</span><br><span class="line">│   └── options/          # 扩展选项设置页</span><br><span class="line">├── public/               # 原样复制到输出目录的资源（如 icon/128.png）</span><br><span class="line">├── utils/                # 工具函数（默认支持自动导入）</span><br><span class="line">├── wxt.config.ts         # WXT 核心配置文件</span><br><span class="line">└── package.json</span><br></pre></td></tr></table></figure>
+
+<div class="note info flat"><p>文件约定规则：WXT 仅将 <code>entrypoints/</code> 下符合特定命名或导出 <code>define*</code> 函数的文件视为扩展入口；若需在单入口内拆分模块，可将子文件置于子目录中（例如 <code>entrypoints/popup/components/</code> 不会被当作独立入口）。</p>
+</div>
+
+<hr>
+<h2 id="四、核心入口点开发实战"><a href="#四、核心入口点开发实战" class="headerlink" title="四、核心入口点开发实战"></a>四、核心入口点开发实战</h2><h3 id="4-1-后台脚本-background-ts"><a href="#4-1-后台脚本-background-ts" class="headerlink" title="4.1 后台脚本 (background.ts)"></a>4.1 后台脚本 (<code>background.ts</code>)</h3><p>在 Manifest V3 中，后台脚本以 <strong>Service Worker</strong> 的形式运行，它是事件驱动且非持久化的（空闲时会被浏览器挂起）。在 WXT 中通过 <code>defineBackground</code> 定义后台入口：</p>
+<figure class="highlight typescript"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// entrypoints/background.ts</span></span><br><span class="line"><span class="keyword">export</span> <span class="keyword">default</span> <span class="title function_">defineBackground</span>(<span class="function">() =&gt;</span> &#123;</span><br><span class="line">  <span class="variable language_">console</span>.<span class="title function_">log</span>(<span class="string">&#x27;Extension Background Initialized:&#x27;</span>, browser.<span class="property">runtime</span>.<span class="property">id</span>);</span><br><span class="line"></span><br><span class="line">  <span class="comment">// 监听扩展安装或更新事件</span></span><br><span class="line">  browser.<span class="property">runtime</span>.<span class="property">onInstalled</span>.<span class="title function_">addListener</span>(<span class="function">(<span class="params">&#123; reason &#125;</span>) =&gt;</span> &#123;</span><br><span class="line">    <span class="keyword">if</span> (reason === <span class="string">&#x27;install&#x27;</span>) &#123;</span><br><span class="line">      <span class="variable language_">console</span>.<span class="title function_">log</span>(<span class="string">&#x27;扩展首次安装&#x27;</span>);</span><br><span class="line">    &#125;</span><br><span class="line">  &#125;);</span><br><span class="line"></span><br><span class="line">  <span class="comment">// 监听来自 Content Script 或 Popup 的消息</span></span><br><span class="line">  browser.<span class="property">runtime</span>.<span class="property">onMessage</span>.<span class="title function_">addListener</span>(<span class="function">(<span class="params">message, sender, sendResponse</span>) =&gt;</span> &#123;</span><br><span class="line">    <span class="keyword">if</span> (message.<span class="property">type</span> === <span class="string">&#x27;GET_TAB_INFO&#x27;</span>) &#123;</span><br><span class="line">      <span class="title function_">sendResponse</span>(&#123; <span class="attr">tabId</span>: sender.<span class="property">tab</span>?.<span class="property">id</span>, <span class="attr">url</span>: sender.<span class="property">tab</span>?.<span class="property">url</span> &#125;);</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="comment">// 若异步调用 sendResponse，需返回 true</span></span><br><span class="line">    <span class="keyword">return</span> <span class="literal">false</span>;</span><br><span class="line">  &#125;);</span><br><span class="line">&#125;);</span><br></pre></td></tr></table></figure>
+
+<blockquote>
+<p><strong>注意</strong>：在 MV3 Service Worker 中严禁使用 <code>window</code>、<code>document</code> 等 DOM API，且不应将状态保存在全局变量中（休眠后变量会丢失），持久化数据必须写入 <code>browser.storage</code>。</p>
+</blockquote>
+<h3 id="4-2-内容脚本与-UI-注入-content-ts"><a href="#4-2-内容脚本与-UI-注入-content-ts" class="headerlink" title="4.2 内容脚本与 UI 注入 (content.ts)"></a>4.2 内容脚本与 UI 注入 (<code>content.ts</code>)</h3><p>Content Script 运行在宿主网页的隔离世界（Isolated World）中，共享 DOM 但 JS 变量空间互相隔离。WXT 使用 <code>defineContentScript</code> 定义脚本元信息及生命周期：</p>
+<figure class="highlight typescript"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// entrypoints/content.ts</span></span><br><span class="line"><span class="keyword">export</span> <span class="keyword">default</span> <span class="title function_">defineContentScript</span>(&#123;</span><br><span class="line">  <span class="attr">matches</span>: [<span class="string">&#x27;*://*.github.com/*&#x27;</span>],</span><br><span class="line">  <span class="attr">runAt</span>: <span class="string">&#x27;document_idle&#x27;</span>,</span><br><span class="line">  <span class="comment">// cssInjectionMode: &#x27;ui&#x27; 用于配合 Shadow DOM 注入样式</span></span><br><span class="line">  <span class="attr">cssInjectionMode</span>: <span class="string">&#x27;ui&#x27;</span>,</span><br><span class="line"></span><br><span class="line">  <span class="keyword">async</span> <span class="title function_">main</span>(<span class="params">ctx</span>) &#123;</span><br><span class="line">    <span class="variable language_">console</span>.<span class="title function_">log</span>(<span class="string">&#x27;Content Script 已注入&#x27;</span>);</span><br><span class="line"></span><br><span class="line">    <span class="comment">// 创建带有 Shadow DOM 隔离的 UI 容器</span></span><br><span class="line">    <span class="keyword">const</span> ui = <span class="keyword">await</span> <span class="title function_">createShadowRootUi</span>(ctx, &#123;</span><br><span class="line">      <span class="attr">name</span>: <span class="string">&#x27;wxt-custom-panel&#x27;</span>,</span><br><span class="line">      <span class="attr">position</span>: <span class="string">&#x27;inline&#x27;</span>,</span><br><span class="line">      <span class="attr">anchor</span>: <span class="string">&#x27;body&#x27;</span>,</span><br><span class="line">      <span class="attr">onMount</span>: <span class="function">(<span class="params">container</span>) =&gt;</span> &#123;</span><br><span class="line">        <span class="keyword">const</span> wrapper = <span class="variable language_">document</span>.<span class="title function_">createElement</span>(<span class="string">&#x27;div&#x27;</span>);</span><br><span class="line">        wrapper.<span class="property">textContent</span> = <span class="string">&#x27;WXT Shadow DOM 面板&#x27;</span>;</span><br><span class="line">        wrapper.<span class="property">style</span>.<span class="property">cssText</span> = <span class="string">&#x27;position:fixed;bottom:20px;right:20px;z-index:9999;padding:12px;background:#18181b;color:#fff;border-radius:8px;&#x27;</span>;</span><br><span class="line">        container.<span class="title function_">append</span>(wrapper);</span><br><span class="line">        <span class="keyword">return</span> wrapper;</span><br><span class="line">      &#125;,</span><br><span class="line">      <span class="attr">onRemove</span>: <span class="function">(<span class="params">wrapper</span>) =&gt;</span> &#123;</span><br><span class="line">        wrapper?.<span class="title function_">remove</span>();</span><br><span class="line">      &#125;,</span><br><span class="line">    &#125;);</span><br><span class="line"></span><br><span class="line">    ui.<span class="title function_">mount</span>();</span><br><span class="line">  &#125;,</span><br><span class="line">&#125;);</span><br></pre></td></tr></table></figure>
+
+<p>WXT 提供了三种内容脚本 UI 注入原语，适用场景如下：</p>
+<ol>
+<li><strong><code>createShadowRootUi</code>（推荐）</strong>：创建独立的 Shadow DOM 根节点，实现扩展 UI 与宿主页面 CSS 的完全双向隔离。</li>
+<li><strong><code>createIntegratedUi</code></strong>：直接将 DOM 节点挂载到宿主页面中，继承宿主页面样式，适合需要高度融合原网页风格的组件。</li>
+<li><strong><code>createIframeUi</code></strong>：通过 <code>&lt;iframe&gt;</code> 挂载独立的扩展 HTML 页面，隔离级别最高，但需要通过 <code>postMessage</code> 与宿主通信。</li>
+</ol>
+<div class="note info flat"><p><code>ctx</code> (<code>ContentScriptContext</code>) 的作用：当扩展在开发模式下热更新或被用户禁用时，旧的 Content Script 上下文会失效（Invalidated）。将定时器、事件监听器或 UI 绑定到 <code>ctx</code> 上，WXT 会自动执行清理，防止内存泄漏或幽灵节点残留。</p>
+</div>
+
+<hr>
+<h2 id="五、核心内置模块与跨上下文通信"><a href="#五、核心内置模块与跨上下文通信" class="headerlink" title="五、核心内置模块与跨上下文通信"></a>五、核心内置模块与跨上下文通信</h2><h3 id="5-1-跨上下文通信模型"><a href="#5-1-跨上下文通信模型" class="headerlink" title="5.1 跨上下文通信模型"></a>5.1 跨上下文通信模型</h3><p>浏览器扩展的不同上下文无法直接共享内存，必须通过消息传递机制协同工作。典型的通信链路如下：</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    
+sequenceDiagram
+    autonumber
+    participant P as Popup &#x2F; Options
+    participant B as Background (Service Worker)
+    participant C as Content Script (目标标签页)
+
+    rect rgba(56, 189, 248, 0.08)
+        Note over P, B: 场景一：扩展内部状态同步
+        P-&gt;&gt;+B: browser.runtime.sendMessage({ action: &#39;SYNC&#39; })
+        B--&gt;&gt;-P: 返回处理结果
+    end
+
+    rect rgba(52, 211, 153, 0.08)
+        Note over P, C: 场景二：向指定标签页发送 DOM 指令
+        P-&gt;&gt;+C: browser.tabs.sendMessage(tabId, { action: &#39;HIGHLIGHT&#39; })
+        C--&gt;&gt;-P: 返回 DOM 操作状态
+    end
+
+    rect rgba(129, 140, 248, 0.08)
+        Note over B, C: 场景三：跨域 API 请求代理
+        C-&gt;&gt;+B: browser.runtime.sendMessage({ action: &#39;FETCH_API&#39; })
+        Note over B: 绕过网页 CORS 限制发起网络请求
+        B--&gt;&gt;-C: 返回 API 响应数据
+    end
+
+  </pre></div>
+
+<h3 id="5-2-类型安全的存储封装-wxt-storage"><a href="#5-2-类型安全的存储封装-wxt-storage" class="headerlink" title="5.2 类型安全的存储封装 (wxt/storage)"></a>5.2 类型安全的存储封装 (<code>wxt/storage</code>)</h3><p>原生的 <code>browser.storage</code> API 缺乏类型约束和响应式监听。WXT 提供了 <code>wxt/storage</code> 模块，支持 <code>local:</code>、<code>sync:</code>、<code>session:</code>、<code>managed:</code> 四种存储域前缀：</p>
+<figure class="highlight typescript"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// utils/storage.ts</span></span><br><span class="line"><span class="keyword">import</span> &#123; storage &#125; <span class="keyword">from</span> <span class="string">&#x27;wxt/storage&#x27;</span>;</span><br><span class="line"></span><br><span class="line"><span class="keyword">export</span> <span class="keyword">interface</span> <span class="title class_">UserSettings</span> &#123;</span><br><span class="line">  <span class="attr">theme</span>: <span class="string">&#x27;light&#x27;</span> | <span class="string">&#x27;dark&#x27;</span>;</span><br><span class="line">  <span class="attr">enabled</span>: <span class="built_in">boolean</span>;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// 定义强类型存储项并指定默认值</span></span><br><span class="line"><span class="keyword">export</span> <span class="keyword">const</span> userSettingsStorage = storage.<span class="property">defineItem</span>&lt;<span class="title class_">UserSettings</span>&gt;(</span><br><span class="line">  <span class="string">&#x27;local:userSettings&#x27;</span>,</span><br><span class="line">  &#123;</span><br><span class="line">    <span class="attr">fallback</span>: &#123;</span><br><span class="line">      <span class="attr">theme</span>: <span class="string">&#x27;dark&#x27;</span>,</span><br><span class="line">      <span class="attr">enabled</span>: <span class="literal">true</span>,</span><br><span class="line">    &#125;,</span><br><span class="line">  &#125;</span><br><span class="line">);</span><br></pre></td></tr></table></figure>
+
+<p>在任意上下文（Background、Content Script 或 Popup）中读写并监听变化：</p>
+<figure class="highlight typescript"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 读取与更新</span></span><br><span class="line"><span class="keyword">const</span> settings = <span class="keyword">await</span> userSettingsStorage.<span class="title function_">getValue</span>();</span><br><span class="line"><span class="keyword">await</span> userSettingsStorage.<span class="title function_">setValue</span>(&#123; ...settings, <span class="attr">theme</span>: <span class="string">&#x27;light&#x27;</span> &#125;);</span><br><span class="line"></span><br><span class="line"><span class="comment">// 跨上下文响应式监听</span></span><br><span class="line"><span class="keyword">const</span> unwatch = userSettingsStorage.<span class="title function_">watch</span>(<span class="function">(<span class="params">newValue, oldValue</span>) =&gt;</span> &#123;</span><br><span class="line">  <span class="variable language_">console</span>.<span class="title function_">log</span>(<span class="string">&#x27;配置变更:&#x27;</span>, oldValue, <span class="string">&#x27;-&gt;&#x27;</span>, newValue);</span><br><span class="line">&#125;);</span><br></pre></td></tr></table></figure>
+
+<h3 id="5-3-核心配置-wxt-config-ts"><a href="#5-3-核心配置-wxt-config-ts" class="headerlink" title="5.3 核心配置 (wxt.config.ts)"></a>5.3 核心配置 (<code>wxt.config.ts</code>)</h3><p><code>wxt.config.ts</code> 集中管理 Manifest 权限、前端框架模块以及浏览器调试行为：</p>
+<figure class="highlight typescript"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// wxt.config.ts</span></span><br><span class="line"><span class="keyword">import</span> &#123; defineConfig &#125; <span class="keyword">from</span> <span class="string">&#x27;wxt&#x27;</span>;</span><br><span class="line"></span><br><span class="line"><span class="keyword">export</span> <span class="keyword">default</span> <span class="title function_">defineConfig</span>(&#123;</span><br><span class="line">  <span class="comment">// 启用前端框架模块（如 @wxt-dev/module-vue 或 @wxt-dev/module-react）</span></span><br><span class="line">  <span class="attr">modules</span>: [<span class="string">&#x27;@wxt-dev/module-vue&#x27;</span>],</span><br><span class="line"></span><br><span class="line">  <span class="comment">// 自动合并生成 manifest.json</span></span><br><span class="line">  <span class="attr">manifest</span>: &#123;</span><br><span class="line">    <span class="attr">name</span>: <span class="string">&#x27;WXT Demo Extension&#x27;</span>,</span><br><span class="line">    <span class="attr">description</span>: <span class="string">&#x27;基于 WXT 构建的现代浏览器扩展&#x27;</span>,</span><br><span class="line">    <span class="attr">permissions</span>: [<span class="string">&#x27;storage&#x27;</span>, <span class="string">&#x27;activeTab&#x27;</span>, <span class="string">&#x27;scripting&#x27;</span>],</span><br><span class="line">    <span class="attr">host_permissions</span>: [<span class="string">&#x27;*://*.github.com/*&#x27;</span>],</span><br><span class="line">  &#125;,</span><br><span class="line"></span><br><span class="line">  <span class="comment">// 开发模式启动配置</span></span><br><span class="line">  <span class="attr">runner</span>: &#123;</span><br><span class="line">    <span class="attr">startUrls</span>: [<span class="string">&#x27;https://github.com&#x27;</span>],</span><br><span class="line">  &#125;,</span><br><span class="line">&#125;);</span><br></pre></td></tr></table></figure>
+
+<hr>
+<h2 id="六、调试、构建与多浏览器发布"><a href="#六、调试、构建与多浏览器发布" class="headerlink" title="六、调试、构建与多浏览器发布"></a>六、调试、构建与多浏览器发布</h2><p>WXT 内置了完整的命令行工作流，支持针对不同浏览器内核及 Manifest 版本进行编译：</p>
+<table>
+<thead>
+<tr>
+<th align="left">命令</th>
+<th align="left">说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><code>npx wxt</code></td>
+<td align="left">启动开发服务器，自动拉起独立沙盒 Chrome 实例并加载扩展（支持 HMR）</td>
+</tr>
+<tr>
+<td align="left"><code>npx wxt -b firefox</code></td>
+<td align="left">启动 Firefox 调试环境</td>
+</tr>
+<tr>
+<td align="left"><code>npx wxt build</code></td>
+<td align="left">构建生产环境 Chrome MV3 产物至 <code>.output/chrome-mv3</code></td>
+</tr>
+<tr>
+<td align="left"><code>npx wxt build -b firefox --mv2</code></td>
+<td align="left">构建 Firefox MV2 兼容产物至 <code>.output/firefox-mv2</code></td>
+</tr>
+<tr>
+<td align="left"><code>npx wxt zip</code></td>
+<td align="left">打包生成可直接上传至 Chrome Web Store 的 <code>.zip</code> 文件及源码包</td>
+</tr>
+<tr>
+<td align="left"><code>npx wxt submit</code></td>
+<td align="left">通过 CLI 自动化发布至 Chrome、Firefox 和 Edge 扩展商店</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="七、总结与最佳实践"><a href="#七、总结与最佳实践" class="headerlink" title="七、总结与最佳实践"></a>七、总结与最佳实践</h2><ol>
+<li><strong>遵循 MV3 无状态原则</strong>：将所有运行时关键状态托管至 <code>wxt/storage</code>，避免依赖 Service Worker 内存变量。</li>
+<li><strong>优先使用 Shadow DOM 注入 UI</strong>：涉及向第三方网页注入复杂组件时，务必使用 <code>createShadowRootUi</code> 配合 <code>cssInjectionMode: &#39;ui&#39;</code>，彻底杜绝样式冲突。</li>
+<li><strong>善用 <code>ctx</code> 管理副作用</strong>：在 Content Script 中注册 <code>ctx.addEventListener</code> 或 <code>ctx.setInterval</code>，确保扩展重载时资源被安全回收。</li>
+<li><strong>复用 <code>wxt/browser</code> 抽象</strong>：统一从 <code>wxt/browser</code> 导入 API（或使用自动导入的 <code>browser</code> 全局对象），以保证一套代码在 Chrome、Edge 与 Firefox 间无缝运行。</li>
+</ol>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg">TeaTang</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg/4bb51d24f26c/">https://blog.tbf1211.xx.kg/4bb51d24f26c/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://blog.tbf1211.xx.kg" target="_blank">1024 维度</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E5%89%8D%E7%AB%AF%E6%8A%80%E6%9C%AF/">前端技术</a><a class="post-meta__tags" href="/tags/2026/">2026</a><a class="post-meta__tags" href="/tags/%E6%B5%8F%E8%A7%88%E5%99%A8%E6%89%A9%E5%B1%95/">浏览器扩展</a></div><div class="post-share"><div class="social-share" data-image="/img/cover/default_cover-25.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/1634fbdff510/" title="Apache SolrCloud 分布式架构详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-01.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">Apache SolrCloud 分布式架构详解</div></div><div class="info-2"><div class="info-item-1"> SolrCloud 是 Apache Solr 提供的原生分布式集群模式。它基于 Apache Lucene 检索引擎与 Apache ZooKeeper 协调服务构建，具备无中心单点故障（SPOF）、自动分片路由、近实时检索（NRT）、副本自动故障转移以及水平扩展能力。  核心设计哲学：SolrCloud 采用去中心化的对等节点架构（所有 Solr 节点均可接收读写请求）与集中式的状态协调（依赖 ZooKeeper 维护集群拓扑与配置），从而兼顾了高可用性与数据一致性。    一、核心概念与物理架构1.1 关键概念定义 Collection（集合）：逻辑上的完整索引，相当于关系型数据库中的“库”或“表”。一个 Collection 由一个或多个 Shard 组成，并关联一套共享的配置集（ConfigSet）。 Shard（分片）：Collection 的水平切分单元（Horizontal Partition）。每个 Shard 仅包含全量文档的一个子集，其边界由哈希范围（Hash Range）界定。 Replica（副本）：Shard 的物理实例，在底层对应一个独立的 Sol...</div></div></div></a><a class="pagination-related" href="/572cec5c15cb/" title="shadcn/ui 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-29.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">shadcn/ui 详解</div></div><div class="info-2"><div class="info-item-1"> shadcn&#x2F;ui 并不是一个传统意义上的 npm 依赖包式组件库，而是一套可复用组件的源码集合（Code Distribution System）。它基于 Radix UI（或 Base UI）的无头交互原语与 Tailwind CSS 的原子化样式系统构建，允许开发者通过 CLI 工具或直接复制粘贴的方式，将组件源码直接纳入自己的项目代码库中进行完全定制与维护。  核心思想：将组件的控制权与所有权完全交还给开发者（Open Code）。 传统组件库通过 node_modules 封装黑盒实现，而 shadcn&#x2F;ui 将其拆解为“可访问性交互原语 + 原子化样式 + 本地源码”，从而在工程灵活性与开发效率之间取得平衡。   一、核心概念与定位要理解 shadcn&#x2F;ui 的设计哲学，首先需要明确以下几个关键概念：  无头组件（Headless UI）：指只提供完整的交互逻辑、状态管理与无障碍访问（WAI-ARIA）支持，而不包含任何预设视觉样式的组件库（如 Radix UI Primitives）。 源码所有权（Code Ownership）：组件...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/572cec5c15cb/" title="shadcn&#x2F;ui 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-29.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-04-27</div><div class="info-item-2">shadcn&#x2F;ui 详解</div></div><div class="info-2"><div class="info-item-1"> shadcn&#x2F;ui 并不是一个传统意义上的 npm 依赖包式组件库，而是一套可复用组件的源码集合（Code Distribution System）。它基于 Radix UI（或 Base UI）的无头交互原语与 Tailwind CSS 的原子化样式系统构建，允许开发者通过 CLI 工具或直接复制粘贴的方式，将组件源码直接纳入自己的项目代码库中进行完全定制与维护。  核心思想：将组件的控制权与所有权完全交还给开发者（Open Code）。 传统组件库通过 node_modules 封装黑盒实现，而 shadcn&#x2F;ui 将其拆解为“可访问性交互原语 + 原子化样式 + 本地源码”，从而在工程灵活性与开发效率之间取得平衡。   一、核心概念与定位要理解 shadcn&#x2F;ui 的设计哲学，首先需要明确以下几个关键概念：  无头组件（Headless UI）：指只提供完整的交互逻辑、状态管理与无障碍访问（WAI-ARIA）支持，而不包含任何预设视觉样式的组件库（如 Radix UI Primitives）。 源码所有权（Code Ownership）：组件...</div></div></div></a><a class="pagination-related" href="/5c71bb81179e/" title="PixiJS 详解与常用接口解析"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-10.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-03-26</div><div class="info-item-2">PixiJS 详解与常用接口解析</div></div><div class="info-2"><div class="info-item-1"> PixiJS 是一个功能强大、高性能的 2D 渲染引擎，主要用于在 Web 浏览器中创建丰富的交互式图形内容。它通过抽象底层 WebGL（Web Graphics Library）和 Canvas 2D API，为开发者提供一个易于使用的 API，从而在不同浏览器和设备上实现一致且流畅的视觉体验。PixiJS 的核心优势在于其对硬件加速的利用，这使得它在处理大量图像、复杂动画和高分辨率视觉效果时表现出色，是开发游戏、互动广告、数据可视化和各种富媒体应用的首选工具。  核心思想：  高性能渲染：优先利用 WebGL 进行硬件加速渲染，提供流畅的用户体验。当 WebGL 不可用时，自动回退到 Canvas 2D。 易于使用：提供一套简洁直观的 API，简化了复杂的 WebGL 编程，让开发者能专注于内容创作。 场景图 (Scene Graph)：采用分层结构管理显示对象，便于组织和操作复杂的视觉元素。 跨平台兼容性：确保在不同浏览器、操作系统和设备上提供一致的渲染效果。     一、为什么需要 PixiJS？Web 浏览器端进行高性能的 2D 图形渲染一直是一个挑战。传统的 HTM...</div></div></div></a><a class="pagination-related" href="/f81355a662b8/" title="ECMAScript ShadowRealm 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-01.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-02-02</div><div class="info-item-2">ECMAScript ShadowRealm 详解</div></div><div class="info-2"><div class="info-item-1"> ShadowRealm 是一个 ECMAScript 提案（目前处于 Stage 3 阶段），旨在为 JavaScript 提供一种新的代码隔离机制。它允许在当前 Realm 中创建一个与主 Realm 具有分离的全局对象 (global object) 和 内置对象 (intrinsic objects) 集合的“影子 Realm”。通过 ShadowRealm，开发者可以在一个安全的、受控的环境中执行不受信任的代码或隔离不同的应用程序组件，提供类似于 iframe 但在 JS 层面更细粒度的沙箱能力。  核心思想：ShadowRealm 创建了一个轻量级的 JavaScript 执行环境沙箱。它提供了一套独立的全局对象和内置对象，但共享相同的事件循环 (event loop) 和微任务队列 (microtask queue)。这种隔离有助于提高代码安全性、隔离第三方库、避免全局污染，并为模块化和可插拔架构提供更强大的支持。   一、为什么需要 ShadowRealm？在 JavaScript 生态系统中，代码隔离一直是一个重要的需求，尤其是在以下场景中：  运行不受信任的代...</div></div></div></a><a class="pagination-related" href="/4e3b0c5d197a/" title="Web Components 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-15.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-02-08</div><div class="info-item-2">Web Components 详解</div></div><div class="info-2"><div class="info-item-1"> Web Components 是一套 W3C 标准，旨在让开发者能够创建可复用、封装的自定义 HTML 元素。这套技术允许开发者构建完全独立于任何框架的、原生的组件，并在任何现代 Web 应用中使用它们。Web Components 弥合了因浏览器原生功能不足而导致需要引入大型 JavaScript 框架来构建组件的差距。  核心思想：将 Web 页面构建的基石从浏览器内置元素扩展到可由开发者自定义的元素，实现组件级别的标准化封装和复用。    一、为什么需要 Web Components？在现代 Web 开发中，组件化已成为构建复杂用户界面的核心范式。React、Vue、Angular 等流行 JavaScript 框架都提供了强大的组件化能力。然而，这些框架的组件通常是特定于框架的，这意味着：  框架锁定 (Framework Lock-in)：用一个框架开发的组件可能难以在另一个框架或纯 JavaScript 项目中复用。 浏览器兼容性问题：许多框架提供的组件化能力是基于其运行时实现的，而非浏览器原生支持。 重复造轮子：每个框架都需要开发自己的组件模型和生命周期管理，增加...</div></div></div></a><a class="pagination-related" href="/88fea7b52158/" title="Gzip 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-09.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-01-30</div><div class="info-item-2">Gzip 详解</div></div><div class="info-2"><div class="info-item-1"> Gzip 是一种广泛使用的数据压缩格式和文件格式，以及基于此格式的软件应用。它主要用于减小文件体积，以便在存储或传输时节省空间和带宽。在Web领域，Gzip压缩是提升网页加载速度、优化用户体验的关键技术之一。  核心概念：Gzip利用了DEFLATE算法对数据进行无损压缩，其优势在于压缩效率高、解压速度快，并被几乎所有现代浏览器和Web服务器广泛支持。    一、Gzip 概述与目的Gzip（GNU zip）最初是作为Unix系统中compress程序的替代品而开发的，旨在提供更高效的压缩算法。它的核心目标是：  减少文件存储空间：对于磁盘上的文件，Gzip可以显著减小其占用的存储空间。 加快数据传输速度：在网络传输中，尤其是Web传输（HTTP&#x2F;HTTPS），通过压缩数据可以减少传输量，从而降低带宽消耗并缩短数据抵达客户端的时间。 节省带宽成本：对于提供大量数据的服务提供商，减少传输数据量直接 translates to 降低带宽费用。  二、Gzip 的工作原理：DEFLATE 算法Gzip 压缩的核心是 DEFLATE 算法，它是一种无损数据压缩算法，结合了两种...</div></div></div></a><a class="pagination-related" href="/8fc7e3e72510/" title="前端渲染模式：CSR, SSR, SSG, ISR, DPR 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-05.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-01-28</div><div class="info-item-2">前端渲染模式：CSR, SSR, SSG, ISR, DPR 详解</div></div><div class="info-2"><div class="info-item-1"> 随着现代 Web 应用的日益复杂，前端渲染模式也变得多样化，以应对不同的性能、SEO、用户体验和开发效率需求。本文将详细解析五种主要的前端渲染模式：客户端渲染 (Client-Side Rendering, CSR)、服务器端渲染 (Server-Side Rendering, SSR)、静态站点生成 (Static Site Generation, SSG)、增量静态再生 (Incremental Static Regeneration, ISR) 和 分布式持久化渲染 (Distributed Persistent Rendering, DPR)。理解这些模式有助于开发者根据项目需求做出最佳选择。  核心思想：这些渲染模式本质上是为了平衡加载速度 (Performance)、搜索引擎优化 (SEO)、首次内容绘制 (First Contentful Paint, FCP) 和可交互时间 (Time To Interactive, TTI)、以及开发复杂性与部署灵活性之间的权衡。   一、客户端渲染 (Client-Side Rendering, CSR)1.1 定义客户端渲...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">TeaTang</div><div class="author-info-description"></div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">716</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">270</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">105</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/teatang"><i class="fab fa-github"></i><span>GitHub主页</span></a><div class="card-info-social-icons"><a class="social-icon" href="mailto:tea.tang1211@gmail.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">网站更多功能即将上线，敬请期待！</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E4%B8%BA%E4%BB%80%E4%B9%88%E9%9C%80%E8%A6%81-WXT%EF%BC%9F"><span class="toc-text">一、为什么需要 WXT？</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E4%B8%BB%E6%B5%81%E6%89%A9%E5%B1%95%E5%BC%80%E5%8F%91%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94"><span class="toc-text">主流扩展开发方案对比</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E6%A0%B8%E5%BF%83%E6%A6%82%E5%BF%B5%E4%B8%8E%E6%9E%B6%E6%9E%84%E5%8E%9F%E7%90%86"><span class="toc-text">二、核心概念与架构原理</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E5%85%B3%E9%94%AE%E6%A6%82%E5%BF%B5%E5%AE%9A%E4%B9%89"><span class="toc-text">2.1 关键概念定义</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-%E6%9E%84%E5%BB%BA%E7%AE%A1%E7%BA%BF%E4%B8%8E%E8%BF%90%E8%A1%8C%E6%9E%B6%E6%9E%84"><span class="toc-text">2.2 构建管线与运行架构</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E9%A1%B9%E7%9B%AE%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E7%9B%AE%E5%BD%95%E7%BB%93%E6%9E%84"><span class="toc-text">三、项目初始化与目录结构</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-%E5%88%9D%E5%A7%8B%E5%8C%96%E9%A1%B9%E7%9B%AE"><span class="toc-text">3.1 初始化项目</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-%E6%A0%87%E5%87%86%E7%9B%AE%E5%BD%95%E7%BA%A6%E5%AE%9A"><span class="toc-text">3.2 标准目录约定</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E6%A0%B8%E5%BF%83%E5%85%A5%E5%8F%A3%E7%82%B9%E5%BC%80%E5%8F%91%E5%AE%9E%E6%88%98"><span class="toc-text">四、核心入口点开发实战</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-%E5%90%8E%E5%8F%B0%E8%84%9A%E6%9C%AC-background-ts"><span class="toc-text">4.1 后台脚本 (background.ts)</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-%E5%86%85%E5%AE%B9%E8%84%9A%E6%9C%AC%E4%B8%8E-UI-%E6%B3%A8%E5%85%A5-content-ts"><span class="toc-text">4.2 内容脚本与 UI 注入 (content.ts)</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E6%A0%B8%E5%BF%83%E5%86%85%E7%BD%AE%E6%A8%A1%E5%9D%97%E4%B8%8E%E8%B7%A8%E4%B8%8A%E4%B8%8B%E6%96%87%E9%80%9A%E4%BF%A1"><span class="toc-text">五、核心内置模块与跨上下文通信</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-%E8%B7%A8%E4%B8%8A%E4%B8%8B%E6%96%87%E9%80%9A%E4%BF%A1%E6%A8%A1%E5%9E%8B"><span class="toc-text">5.1 跨上下文通信模型</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-%E7%B1%BB%E5%9E%8B%E5%AE%89%E5%85%A8%E7%9A%84%E5%AD%98%E5%82%A8%E5%B0%81%E8%A3%85-wxt-storage"><span class="toc-text">5.2 类型安全的存储封装 (wxt&#x2F;storage)</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-%E6%A0%B8%E5%BF%83%E9%85%8D%E7%BD%AE-wxt-config-ts"><span class="toc-text">5.3 核心配置 (wxt.config.ts)</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E8%B0%83%E8%AF%95%E3%80%81%E6%9E%84%E5%BB%BA%E4%B8%8E%E5%A4%9A%E6%B5%8F%E8%A7%88%E5%99%A8%E5%8F%91%E5%B8%83"><span class="toc-text">六、调试、构建与多浏览器发布</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E6%80%BB%E7%BB%93%E4%B8%8E%E6%9C%80%E4%BD%B3%E5%AE%9E%E8%B7%B5"><span class="toc-text">七、总结与最佳实践</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-21.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"/></a><div class="content"><a class="title" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景">黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景</a><time datetime="2026-11-19T22:24:00.000Z" title="发表于 2026-11-20 06:24:00">2026-11-20</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-25.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Rust GPUI 架构解析与高性能原生 GUI 研发指南"/></a><div class="content"><a class="title" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南">Rust GPUI 架构解析与高性能原生 GUI 研发指南</a><time datetime="2026-10-27T22:24:00.000Z" title="发表于 2026-10-28 06:24:00">2026-10-28</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-04.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"/></a><div class="content"><a class="title" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入">Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入</a><time datetime="2026-10-25T22:24:00.000Z" title="发表于 2026-10-26 06:24:00">2026-10-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-03.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark SQL 核心原理解析与实战操作指南"/></a><div class="content"><a class="title" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南">Apache Spark SQL 核心原理解析与实战操作指南</a><time datetime="2026-10-23T22:24:00.000Z" title="发表于 2026-10-24 06:24:00">2026-10-24</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-28.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark (Scala) 核心接口与算子深度解析"/></a><div class="content"><a class="title" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析">Apache Spark (Scala) 核心接口与算子深度解析</a><time datetime="2026-10-21T22:24:00.000Z" title="发表于 2026-10-22 06:24:00">2026-10-22</time></div></div></div></div></div></div></main><footer id="footer" style="background-image: url(/img/cover/default_cover-25.jpg);"><div class="footer-flex"><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">我的轨迹</div><div class="footer-flex-content"><a href="/archives/2023/" target="_blank" title="🆕 2023">🆕 2023</a><a href="/archives/2024/" target="_blank" title="🆒 2024">🆒 2024</a><a href="/archives/2025/" target="_blank" title="👨‍👩‍👦 2025">👨‍👩‍👦 2025</a><a href="/archives/2026/" target="_blank" title="🆙 2026">🆙 2026</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">维度</div><div class="footer-flex-content"><a href="/categories/" target="_blank" title="📁 分类">📁 分类</a><a href="/tags/" target="_blank" title="🔖 标签">🔖 标签</a><a href="/categories/" target="_blank" title="📽️ 时间线">📽️ 时间线</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">其他</div><div class="footer-flex-content"><a href="/shuoshuo" target="_blank" title="💬 说说">💬 说说</a></div></div></div></div><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2023 - 2026 By TeaTang</span><span class="framework-info"><span class="footer-separator">|</span><span>框架 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://hexo.io">Hexo</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.7.3"></script><script src="/js/main.js?v=5.7.3"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload@19.1.3/dist/lazyload.iife.min.js"></script><div class="js-pjax"><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}<\/body><\/html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (false) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@12.4.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (theme in value) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const destroyChart = canvas => {
+    const chart = canvas && window.Chart && Chart.getChart(canvas)
+    if (chart) chart.destroy()
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, destroy its chart and remove it to avoid rendering duplicates
+      if (existingCanvas) {
+        destroyChart(existingCanvas)
+        existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Destroy all charts before navigating away to avoid leaks
+  btf.addGlobalFn('pjaxSendOnce', () => {
+    document.querySelectorAll('.chartjs-wrap canvas').forEach(destroyChart)
+  }, 'chartjs')
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/btf.js"></script><script data-pjax src="/self/wordcloud.js"></script><canvas class="fireworks" mobile="false"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/fireworks.min.js"></script><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-ribbon.min.js" size="40" alpha="0.4" zIndex="1000" mobile="false" data-click="ture"></script><script id="canvas_nest" defer="defer" color="0,200,200" opacity="0.7" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js" defer="defer"></script><script>document.addEventListener('DOMContentLoaded', () => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([data-fancybox])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: false,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => {
+      try {
+        fn()
+      } catch (err) {
+        console.debug('Pjax callback failed:', err)
+      }
+    })
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      if (!item.parentNode) return
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || ''
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    const responseURL = e.request && e.request.responseURL
+    if (e.request && e.request.status === 404) {
+      true
+        ? pjax.loadUrl('/404.html')
+        : responseURL && (window.location.href = responseURL)
+    } else if (responseURL) {
+      window.location.href = responseURL
+    }
+  })
+})</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章" type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.7.3"></script></div></div></body></html>

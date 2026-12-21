@@ -1,0 +1,1004 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>Apache SolrCloud 分布式架构详解 | 1024 维度</title><meta name="author" content="TeaTang"><meta name="copyright" content="TeaTang"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="SolrCloud 是 Apache Solr 提供的原生分布式集群模式。它基于 Apache Lucene 检索引擎与 Apache ZooKeeper 协调服务构建，具备无中心单点故障（SPOF）、自动分片路由、近实时检索（NRT）、副本自动故障转移以及水平扩展能力。  核心设计哲学：SolrCloud 采用去中心化的对等节点架构（所有 Solr 节点均可接收读写请求）与集中式的状态协调（依">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Apache SolrCloud 分布式架构详解">
+<meta property="og:url" content="https://blog.tbf1211.xx.kg/1634fbdff510/index.html">
+<meta property="og:site_name" content="1024 维度">
+<meta property="og:description" content="SolrCloud 是 Apache Solr 提供的原生分布式集群模式。它基于 Apache Lucene 检索引擎与 Apache ZooKeeper 协调服务构建，具备无中心单点故障（SPOF）、自动分片路由、近实时检索（NRT）、副本自动故障转移以及水平扩展能力。  核心设计哲学：SolrCloud 采用去中心化的对等节点架构（所有 Solr 节点均可接收读写请求）与集中式的状态协调（依">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-01.jpg">
+<meta property="article:published_time" content="2026-04-30T22:24:00.000Z">
+<meta property="article:modified_time" content="2026-12-21T14:44:43.545Z">
+<meta property="article:author" content="TeaTang">
+<meta property="article:tag" content="中间件">
+<meta property="article:tag" content="Solr">
+<meta property="article:tag" content="2026">
+<meta property="article:tag" content="分布式">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-01.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Apache SolrCloud 分布式架构详解",
+  "url": "https://blog.tbf1211.xx.kg/1634fbdff510/",
+  "image": "https://blog.tbf1211.xx.kg/img/cover/default_cover-01.jpg",
+  "datePublished": "2026-04-30T22:24:00.000Z",
+  "dateModified": "2026-12-21T14:44:43.545Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "TeaTang",
+      "url": "https://blog.tbf1211.xx.kg"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon-1.ico"><link rel="canonical" href="https://blog.tbf1211.xx.kg/1634fbdff510/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//fonts.googleapis.com" crossorigin=""/><meta name="google-site-verification" content="NdIUXAOVyGnnBhcrip0ksCawbdAzT0hlBZDE9u4jx6k"/><meta name="msvalidate.01" content="567E47D75E8DCF1282B9623AD914701E"/><meta name="baidu-site-verification" content="code-pE5rnuxcfD"/><link rel="stylesheet" href="/css/index.css?v=5.7.3"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const hour = new Date().getHours()
+          const start = 6
+          const end = 7
+          const isNight =
+            start < end
+                ? hour < start || hour >= end
+                : hour >= start || hour < end
+          if (theme === undefined) isNight ? activateDarkMode() : activateLightMode()
+          else theme === 'light' ? activateLightMode() : activateDarkMode()
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Titillium+Web&amp;display=swap" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":false,"top_n_per_article":1,"unescape":false,"pagination":{"enable":true,"hitsPerPage":8},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":400,"highlightFullpage":true,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: true,
+    post: true
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: {"limitCount":150,"languages":{"author":"作者: TeaTang","link":"链接: ","source":"来源: 1024 维度","info":"著作权归作者所有。商业转载请联系作者获得授权，非商业转载请注明出处。"}},
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.1/dist/infinitegrid.min.js',
+    buttonText: '加载更多',
+    errorText: '画廊加载失败'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: true,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'Apache SolrCloud 分布式架构详解',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="preconnect" href="https://jsd.012700.xyz"><link href="/self/btf.css" rel="stylesheet"><meta name="generator" content="Hexo 7.3.0"><link rel="alternate" href="/atom.xml" title="1024 维度" type="application/atom+xml">
+</head><body><script>window.__TAG_DATA__={"2023":197,"2024":195,"2025":230,"2026":88,"REALITY":1,"算法":6,"限流算法":1,"JDBC":3,"几何":2,"闭包":4,"CN2":1,"代理协议":15,"Grafana":3,"lxml":1,"WebGL":4,"内存泄漏":4,"NIO":3,"LLM":32,"TanStackQuery":1,"XML":1,"原型链":1,"STUN":1,"ESP-IDF":2,"VMess":1,"CI/CD":20,"UDP":3,"协程":1,"数据监控":4,"名著":6,"构图":2,"网络设备":3,"异步编程":7,"图像处理":1,"Promise":6,"Godot":3,"PayFi":2,"虚拟机":3,"Unicode":2,"网络爬虫":2,"代码质量":4,"TUIC":1,"ETH":4,"Telegram":1,"Node.js":10,"TCP":2,"Golang":83,"OpenCV":1,"Pandas":1,"并发编程":14,"编程技巧":7,"GitHub":3,"跨域":1,"硬件编程":32,"反盗版":1,"AWS":1,"世纪难题":1,"中间件":8,"Java":40,"分布式":1,"符号语法":4,"装饰器":1,"游戏开发":5,"Vercel":4,"BaaS":1,"提示词":1,"性能优化":2,"FRP":1,"指针":1,"医学知识":24,"Scala":5,"简谱":3,"单词记忆":18,"数学":4,"循环依赖":2,"疫苗":3,"Serverless":14,"语言版本":6,"数据结构":15,"Hyper-V":2,"TLS":5,"向量":8,"去中心化":13,"身份验证":1,"ORM":6,"DHCP":1,"Docker":10,"RAID":2,"HLS":3,"Netlify":1,"网络编程":1,"NumPy":2,"GUI":1,"WebSocket":2,"Prometheus":4,"NAS":6,"Python":41,"Pydantic":1,"Arduino":3,"进程管理":3,"NoSQL":1,"VLESS":3,"AS4837/AS9929":1,"P2P":1,"log":1,"Beautiful Soup":1,"英语学习":18,"Makefile":3,"goroutine":16,"匹配模式":1,"网络安全":24,"编码规范":32,"SQLite":1,"区块链":13,"Rust":25,"编程规范":2,"科学计算":1,"Three.js":2,"开发工具":35,"KCP":1,"防火墙":3,"身份认证":4,"帧率":1,"对称加密":3,"Cloudflare":3,"传统医学":2,"SQL":1,"Web3.0":13,"Lint":4,"随机数":2,"JavaScript":49,"Spring":2,"macOS":20,"Server":5,"加密算法":11,"程序设计":107,"WebAssembly":1,"Markdown":4,"PostCSS":1,"Next.js":3,"设计模式":2,"API":3,"MySQL":4,"云服务":17,"cache":2,"负载均衡":2,"AI":46,"WebView":1,"Lean":1,"RPC":2,"开源协议":1,"Ai":1,"ANN":5,"电子元件":6,"Kubernetes":1,"CMI":1,"信息技术":2,"Ubuntu":1,"Nginx":2,"非对称加密":1,"艺术":11,"测试":8,"心理学":2,"React":8,"gRPC":1,"嵌入式系统":32,"Loki":2,"Redis":4,"硬件协议":6,"PostgreSQL":3,"Requests":1,"包管理":8,"HTML":7,"ESP32单片机":10,"微服务":3,"产后知识":12,"编码解码":2,"元编程":3,"JVM":2,"Electron":1,"认证":1,"TailwindCSS":1,"数据校验":3,"HTTP":7,"音乐":11,"Shell":5,"Web":4,"HTTPS":2,"逆向工程":2,"哈希算法":3,"项目构建":31,"TresJS":1,"数据处理":2,"拥塞控制算法":1,"大数据":1,"依赖注入":1,"PHP":8,"HTMX":1,"编程语法":24,"Windows":9,"网络技术":38,"容器技术":5,"UUID":2,"源码分析":1,"Sass":1,"GC":5,"桌面开发":3,"泛型":5,"Vite":2,"Metasploit":3,"Monorepo":2,"RTSP":1,"代码生成":7,"Cron":2,"Msfvenom":1,"OAuth2.0":1,"Linux":26,"Axios":1,"分布式系统":10,"Gateway":1,"Vue":11,"Web技术":17,"WebDAV":1,"TCP/IP":1,"计算机视觉":8,"Stylus":1,"Solr":2,"比特币":1,"GDScript":3,"消息队列":1,"哈希表":3,"Flutter":1,"Pinia":2,"重放攻击":1,"文件系统":4,"爬虫":2,"模板引擎":2,"SOCKS5":1,"命令行":15,"现代医学":5,"游戏技术":1,"学习技巧":5,"Gin":1,"计算机网络":128,"前端技术":95,"NAT":1,"WSL2":1,"Trojan":1,"DNS":1,"渗透测试":5,"数据库":6,"儿童教育":7,"移动开发":5,"TypeScript":12,"乐理":11,"Web影音":5,"Less":1,"Git":11,"LangChain":8,"硬件相关":7,"C/C++":2,"Shadowsocks":1,"Hysteria2":2,"电影":3,"CSS":9,"AEAD":1,"网络协议":40,"编程范式":14,"函数式编程":5,"浏览器扩展":1,"XPath":1};</script><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">716</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">270</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">105</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg fixed" id="page-header" style="background-image: url(/img/cover/default_cover-01.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">1024 维度</span></a><a class="nav-page-title" href="/"><span class="site-name">Apache SolrCloud 分布式架构详解</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">Apache SolrCloud 分布式架构详解</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-04-30T22:24:00.000Z" title="发表于 2026-05-01 06:24:00">2026-05-01</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E4%B8%AD%E9%97%B4%E4%BB%B6/">中间件</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E4%B8%AD%E9%97%B4%E4%BB%B6/Solr/">Solr</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">2880</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>12 分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p><strong>SolrCloud</strong> 是 Apache Solr 提供的原生分布式集群模式。它基于 <strong>Apache Lucene</strong> 检索引擎与 <strong>Apache ZooKeeper</strong> 协调服务构建，具备无中心单点故障（SPOF）、自动分片路由、近实时检索（NRT）、副本自动故障转移以及水平扩展能力。</p>
+</blockquote>
+<div class="note info flat"><p>核心设计哲学：SolrCloud 采用<strong>去中心化的对等节点架构</strong>（所有 Solr 节点均可接收读写请求）与<strong>集中式的状态协调</strong>（依赖 ZooKeeper 维护集群拓扑与配置），从而兼顾了高可用性与数据一致性。</p>
+</div>
+
+<hr>
+<h2 id="一、核心概念与物理架构"><a href="#一、核心概念与物理架构" class="headerlink" title="一、核心概念与物理架构"></a>一、核心概念与物理架构</h2><h3 id="1-1-关键概念定义"><a href="#1-1-关键概念定义" class="headerlink" title="1.1 关键概念定义"></a>1.1 关键概念定义</h3><ul>
+<li><strong>Collection（集合）</strong>：逻辑上的完整索引，相当于关系型数据库中的“库”或“表”。一个 Collection 由一个或多个 Shard 组成，并关联一套共享的配置集（ConfigSet）。</li>
+<li><strong>Shard（分片）</strong>：Collection 的水平切分单元（Horizontal Partition）。每个 Shard 仅包含全量文档的一个子集，其边界由哈希范围（Hash Range）界定。</li>
+<li><strong>Replica（副本）</strong>：Shard 的物理实例，在底层对应一个独立的 <strong>Solr Core</strong>（即一个 Lucene 索引实例）。同一 Shard 下的多个 Replica 存储相同的数据子集，用于提供高可用与读负载均衡。</li>
+<li><strong>Leader（主副本）与 Follower（从副本）</strong>：每个 Shard 内部会通过选举产生唯一的 Leader 节点，负责协调该分片的写入顺序与数据同步；其余副本作为 Follower 接收来自 Leader 的更新或拉取索引段。</li>
+<li><strong>ZooKeeper Ensemble（协调集群）</strong>：SolrCloud 的“大脑”，负责存储 <code>state.json</code>（集群拓扑与分片路由表）、托管 <code>schema.xml</code> &#x2F; <code>solrconfig.xml</code> 配置文件、监控节点存活（Ephemeral Nodes）以及协调 Leader 选举。</li>
+</ul>
+<h3 id="1-2-Replica-的三种类型"><a href="#1-2-Replica-的三种类型" class="headerlink" title="1.2 Replica 的三种类型"></a>1.2 Replica 的三种类型</h3><p>自 Solr 7.x 起，SolrCloud 支持按业务读写特征混合部署三种类型的副本：</p>
+<table>
+<thead>
+<tr>
+<th align="left">副本类型</th>
+<th align="left">写入方式</th>
+<th align="left">事务日志 (tlog)</th>
+<th align="left">本地构建索引</th>
+<th align="left">适用场景</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>NRT (Near Real-Time)</strong></td>
+<td align="left">接收 Leader 转发的文档</td>
+<td align="left">是</td>
+<td align="left">是</td>
+<td align="left">默认类型，支持软提交（Soft Commit），适用于对写入可见性要求极高的实时场景</td>
+</tr>
+<tr>
+<td align="left"><strong>TLOG</strong></td>
+<td align="left">接收 Leader 转发的文档</td>
+<td align="left">是</td>
+<td align="left">仅 Leader 构建，Follower 定期从 Leader 拉取索引段</td>
+<td align="left">适用于读多写少场景，可减少 Follower 节点的 CPU 与 GC 开销，同时保留选举为 Leader 的资格</td>
+</tr>
+<tr>
+<td align="left"><strong>PULL</strong></td>
+<td align="left">不直接接收更新请求</td>
+<td align="left">否</td>
+<td align="left">否（仅定期从 Leader&#x2F;TLOG 拉取完整索引段）</td>
+<td align="left">纯读扩展节点，<strong>不参与 Leader 选举</strong>，适合隔离复杂聚合查询与写入负载</td>
+</tr>
+</tbody></table>
+<h3 id="1-3-集群拓扑与容错数学模型"><a href="#1-3-集群拓扑与容错数学模型" class="headerlink" title="1.3 集群拓扑与容错数学模型"></a>1.3 集群拓扑与容错数学模型</h3><p>为避免脑裂（Split-Brain），ZooKeeper 集群节点数 $N$ 通常配置为奇数，其法定人数（Quorum）与最大容忍故障节点数 $F$ 满足：</p>
+<p>$$<br>Q &#x3D; \left\lfloor \frac{N}{2} \right\rfloor + 1, \quad F &#x3D; \left\lfloor \frac{N - 1}{2} \right\rfloor<br>$$</p>
+<p>例如，3 节点 ZooKeeper 集群（$N&#x3D;3$）的法定人数 $Q&#x3D;2$，允许最多 $F&#x3D;1$ 个节点宕机而不影响集群元数据的读写可用性。</p>
+<p>典型的 3 节点 SolrCloud 物理部署架构（包含 1 个 Collection、2 个 Shard、每个 Shard 2 个 Replica）如下所示：</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    
+flowchart TB
+    subgraph ZK [&quot;ZooKeeper Ensemble (集群大脑)&quot;]
+        direction LR
+        ZK1[&quot;ZK Node 1 (Leader)&quot;]
+        ZK2[&quot;ZK Node 2 (Follower)&quot;]
+        ZK3[&quot;ZK Node 3 (Follower)&quot;]
+    end
+
+    subgraph Cluster [&quot;SolrCloud 集群 (3 个对等 Solr 节点)&quot;]
+        direction LR
+        subgraph Node1 [&quot;Solr Node 1&quot;]
+            direction TB
+            S1L[&quot;Shard 1 - Replica 1 (Leader &#x2F; NRT)&quot;]
+            S2F[&quot;Shard 2 - Replica 2 (Follower &#x2F; TLOG)&quot;]
+        end
+        subgraph Node2 [&quot;Solr Node 2&quot;]
+            direction TB
+            S1F[&quot;Shard 1 - Replica 2 (Follower &#x2F; TLOG)&quot;]
+            S2L[&quot;Shard 2 - Replica 1 (Leader &#x2F; NRT)&quot;]
+        end
+        subgraph Node3 [&quot;Solr Node 3&quot;]
+            direction TB
+            S1P[&quot;Shard 1 - Replica 3 (PULL)&quot;]
+            S2P[&quot;Shard 2 - Replica 3 (PULL)&quot;]
+        end
+    end
+
+    Cluster &lt;--&gt;|&quot;监听状态与心跳 &#x2F;live_nodes &amp; state.json&quot;| ZK
+
+    %% 节点角色样式定义
+    classDef zkLeader fill:#312e81,stroke:#818cf8,stroke-width:2px,color:#e0e7ff,rx:6,ry:6
+    classDef zkFollower fill:#1e293b,stroke:#6366f1,stroke-width:1.5px,color:#c7d2fe,rx:6,ry:6
+    classDef solrLeader fill:#064e3b,stroke:#34d399,stroke-width:2px,color:#d1fae5,rx:6,ry:6
+    classDef solrTlog fill:#1e293b,stroke:#38bdf8,stroke-width:1.5px,color:#e0f2fe,rx:6,ry:6
+    classDef solrPull fill:#451a03,stroke:#fbbf24,stroke-width:1.5px,color:#fef3c7,rx:6,ry:6
+
+    %% 应用节点样式
+    class ZK1 zkLeader
+    class ZK2,ZK3 zkFollower
+    class S1L,S2L solrLeader
+    class S1F,S2F solrTlog
+    class S1P,S2P solrPull
+
+    %% 子图容器样式
+    style ZK fill:#0f172a,stroke:#6366f1,stroke-dasharray: 4 4,color:#c7d2fe
+    style Cluster fill:transparent,stroke:#475569,stroke-dasharray: 4 4,color:#94a3b8
+    style Node1 fill:#0f172a,stroke:#334155,color:#e2e8f0
+    style Node2 fill:#0f172a,stroke:#334155,color:#e2e8f0
+    style Node3 fill:#0f172a,stroke:#334155,color:#e2e8f0
+
+  </pre></div>
+
+<hr>
+<h2 id="二、分布式写入与路由机制（Write-Path）"><a href="#二、分布式写入与路由机制（Write-Path）" class="headerlink" title="二、分布式写入与路由机制（Write Path）"></a>二、分布式写入与路由机制（Write Path）</h2><h3 id="2-1-文档路由算法"><a href="#2-1-文档路由算法" class="headerlink" title="2.1 文档路由算法"></a>2.1 文档路由算法</h3><p>SolrCloud 支持两种路由策略决定文档归属的 Shard：</p>
+<ol>
+<li><strong><code>compositeId</code>（默认路由）</strong>：对文档主键 <code>id</code> 计算 32 位 MurmurHash，将其映射到全量哈希空间 $[-2^{31}, 2^{31}-1]$（即 <code>0x80000000</code> 到 <code>0x7fffffff</code>）对应的 Shard 区间。支持使用 <code>!</code> 作为前缀分隔符（如 <code>tenantA!doc123</code>），将同一租户的文档聚集到同一分片以优化局部性。</li>
+<li><strong><code>implicit</code>（显式路由）</strong>：不进行哈希计算，直接读取文档中的 <code>_route_</code> 字段值（或请求参数）确定目标 Shard 名称，适用于按时间（如按月分片）或业务域手动管理分片的场景。</li>
+</ol>
+<h3 id="2-2-分布式写入流程"><a href="#2-2-分布式写入流程" class="headerlink" title="2.2 分布式写入流程"></a>2.2 分布式写入流程</h3><p>客户端可将索引请求（Update Request）发送至集群中的<strong>任意</strong> Solr 节点，该节点充当协调者（Coordinator）完成路由转发：</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    
+sequenceDiagram
+    participant C as Client
+    participant Coord as 任意 Solr 节点 (Coordinator)
+    participant Leader as 目标 Shard Leader
+    participant Rep as 同 Shard Follower (NRT&#x2F;TLOG)
+
+    C-&gt;&gt;+Coord: 1. 发送文档写入请求 (doc)
+    Coord-&gt;&gt;Coord: 2. 查询本地缓存的 ZK state.json 计算哈希路由
+    Coord-&gt;&gt;+Leader: 3. 转发请求至目标 Shard Leader
+    Leader-&gt;&gt;Leader: 4. 分配版本号 (_version_)，写入 UpdateLog (tlog) 与本地索引
+
+    rect rgba(52, 211, 153, 0.08)
+        par 并行同步至所有副本
+            Leader-&gt;&gt;+Rep: 5a. 转发带版本号的更新请求
+            Rep-&gt;&gt;Rep: 5b. 写入本地 tlog (NRT 同时构建索引)
+            Rep--&gt;&gt;-Leader: 5c. 返回 ACK 确认
+        end
+    end
+
+    Leader--&gt;&gt;-Coord: 6. 汇总写入结果
+    Coord--&gt;&gt;-C: 7. 返回 HTTP 200 状态
+
+  </pre></div>
+
+<h3 id="2-3-近实时（NRT）与提交机制"><a href="#2-3-近实时（NRT）与提交机制" class="headerlink" title="2.3 近实时（NRT）与提交机制"></a>2.3 近实时（NRT）与提交机制</h3><ul>
+<li><strong>UpdateLog (<code>tlog</code>)</strong>：类似数据库的 WAL（Write-Ahead Log）。文档在写入内存索引前先追加到 <code>tlog</code>，确保节点异常崩溃重启后可通过重放日志恢复未落盘的数据。</li>
+<li><strong>Soft Commit（软提交）</strong>：刷新内存中的 Lucene <code>IndexWriter</code> 并打开新的 <code>IndexSearcher</code>，使新写入的文档<strong>立即可被检索</strong>，但不执行 <code>fsync</code> 刷盘，也不截断 <code>tlog</code>。</li>
+<li><strong>Hard Commit（硬提交）</strong>：触发底层 <code>fsync</code> 将内存段持久化到磁盘，更新 Lucene <code>segments_N</code> 提交点，并截断旧的 <code>tlog</code> 文件以释放磁盘空间。</li>
+</ul>
+<hr>
+<h2 id="三、分布式检索机制（Read-Path）"><a href="#三、分布式检索机制（Read-Path）" class="headerlink" title="三、分布式检索机制（Read Path）"></a>三、分布式检索机制（Read Path）</h2><p>当客户端向任意 Solr 节点发起查询请求时，SolrCloud 采用经典的 <strong>Scatter-Gather（分散-聚合）两阶段检索协议</strong>：</p>
+<ol>
+<li><strong>第一阶段（Query Phase &#x2F; 分散查询）</strong>：<ul>
+<li>协调节点从每个 Shard 的所有健康副本（<code>NRT</code>、<code>TLOG</code> 或 <code>PULL</code>）中，通过负载均衡算法各选取一个副本。</li>
+<li>协调节点向这些选中的副本并行发送查询请求，仅要求返回匹配文档的唯一标识 <code>id</code> 与相关性得分 <code>score</code>（即 <code>fl=id,score</code>），以及聚合统计信息（如 Facet 计数）。</li>
+<li>协调节点收集所有分片返回的 Top $K$ 列表，在内存中进行全局归并排序，确定最终胜出的全局 Top $K$ 文档 ID 集合。</li>
+</ul>
+</li>
+<li><strong>第二阶段（Fetch Phase &#x2F; 聚合取回）</strong>：<ul>
+<li>协调节点根据全局 Top $K$ 文档所属的分片，仅向对应的分片副本发送精确 ID 查询，拉取完整的存储字段（Stored Fields）。</li>
+<li>组装最终的 JSON&#x2F;XML 响应体返回给客户端。</li>
+</ul>
+</li>
+</ol>
+<div class="note info flat"><p>分布式 IDF 偏差问题：默认情况下，各分片仅使用本地索引的词频统计（Local TF-IDF）计算得分。若各分片文档分布不均，可能导致评分偏差。在严谨的排序场景下，可在 <code>solrconfig.xml</code> 中配置 <code>&lt;statsCache class=&quot;org.apache.solr.search.stats.ExactStatsCache&quot;/&gt;</code> 以启用全局词频统计同步。</p>
+</div>
+
+<hr>
+<h2 id="四、高可用与故障转移（Failover）"><a href="#四、高可用与故障转移（Failover）" class="headerlink" title="四、高可用与故障转移（Failover）"></a>四、高可用与故障转移（Failover）</h2><p>SolrCloud 依赖 ZooKeeper 的 <strong>临时节点（Ephemeral Node）</strong> 与 <strong>Watcher 回调机制</strong> 实现自动化故障感知与恢复：</p>
+<ol>
+<li><strong>节点下线感知</strong>：每个在线 Solr 节点都会在 ZooKeeper 的 <code>/live_nodes</code> 路径下创建临时节点并维持心跳。当某节点宕机或网络分区超时（超过 <code>zkClientTimeout</code>）时，ZooKeeper 自动删除该临时节点，并通知集群更新路由视图，停止向失效副本分发读请求。</li>
+<li><strong>Leader 自动选举</strong>：若宕机节点包含某个 Shard 的 Leader，同 Shard 下具备选举资格的存活副本（<code>NRT</code> 或 <code>TLOG</code>）会立即利用 ZooKeeper 的**临时顺序节点（Sequential Ephemeral Node）**抢占选举权，序号最小的副本晋升为新 Leader。</li>
+<li><strong>副本恢复机制（Recovery）</strong>：当故障节点重启并重新加入集群时，新副本会向当前 Leader 发起同步：<ul>
+<li><strong>PeerSync</strong>：若离线期间写入量较小且差距仍在 Leader 的 <code>tlog</code> 保留窗口内（默认最近 100 条更新），则仅通过 <code>tlog</code> 增量重放即可完成追平。</li>
+<li><strong>Replication（全量复制）</strong>：若差距过大，则直接从 Leader 节点拉取完整的 Lucene 索引快照文件，完成后将状态标记为 <code>ACTIVE</code> 对外提供服务。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="五、编程实践：ZooKeeper-感知客户端连接"><a href="#五、编程实践：ZooKeeper-感知客户端连接" class="headerlink" title="五、编程实践：ZooKeeper 感知客户端连接"></a>五、编程实践：ZooKeeper 感知客户端连接</h2><p>在生产环境中，业务应用<strong>不应</strong>直接硬编码单个 Solr 节点的 HTTP 地址（否则会丧失负载均衡与节点容灾能力），而应使用具备 ZooKeeper 感知能力的客户端（如 Java 的 <code>CloudSolrClient</code> 或 Python 的 <code>pysolr.SolrCloud</code>）。客户端会直连 ZooKeeper 获取 <code>state.json</code>，在本地完成路由计算与节点健康检查。</p>
+<p>以下为使用 Python <code>pysolr</code> 连接 SolrCloud 集群的示例：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> pysolr</span><br><span class="line"></span><br><span class="line"><span class="comment"># 1. 配置 ZooKeeper 集群地址列表，而非单个 Solr HTTP 地址</span></span><br><span class="line">ZK_HOSTS = <span class="string">&quot;10.0.1.11:2181,10.0.1.12:2181,10.0.1.13:2181&quot;</span></span><br><span class="line">COLLECTION_NAME = <span class="string">&quot;orders_collection&quot;</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. 初始化 ZooKeeper 感知的客户端实例</span></span><br><span class="line">zookeeper = pysolr.<span class="title function_ invoke__">ZooKeeper</span>(ZK_HOSTS)</span><br><span class="line">solr_cloud = pysolr.<span class="title function_ invoke__">SolrCloud</span>(zookeeper, COLLECTION_NAME, timeout=<span class="number">10</span>)</span><br><span class="line"></span><br><span class="line"><span class="comment"># 3. 写入文档：客户端会自动依据路由规则优先路由或通过健康节点转发</span></span><br><span class="line">docs = [</span><br><span class="line">    &#123;<span class="string">&quot;id&quot;</span>: <span class="string">&quot;tenantA!1001&quot;</span>, <span class="string">&quot;title&quot;</span>: <span class="string">&quot;分布式搜索引擎实战&quot;</span>, <span class="string">&quot;price&quot;</span>: <span class="number">89.0</span>&#125;,</span><br><span class="line">    &#123;<span class="string">&quot;id&quot;</span>: <span class="string">&quot;tenantB!1002&quot;</span>, <span class="string">&quot;title&quot;</span>: <span class="string">&quot;ZooKeeper 核心原理&quot;</span>, <span class="string">&quot;price&quot;</span>: <span class="number">75.5</span>&#125;,</span><br><span class="line">]</span><br><span class="line"><span class="comment"># commit=False 交由服务端 solrconfig.xml 中的 autoCommit/autoSoftCommit 策略控制</span></span><br><span class="line">solr_cloud.<span class="title function_ invoke__">add</span>(docs, commit=<span class="literal">False</span>)</span><br><span class="line"></span><br><span class="line"><span class="comment"># 4. 执行分布式检索：客户端自动从健康副本中负载均衡发起请求</span></span><br><span class="line">results = solr_cloud.<span class="title function_ invoke__">search</span>(<span class="string">&quot;title:分布式&quot;</span>, **&#123;</span><br><span class="line">    <span class="string">&quot;rows&quot;</span>: <span class="number">10</span>,</span><br><span class="line">    <span class="string">&quot;fl&quot;</span>: <span class="string">&quot;id,title,price,score&quot;</span>,</span><br><span class="line">    <span class="string">&quot;sort&quot;</span>: <span class="string">&quot;score desc&quot;</span></span><br><span class="line">&#125;)</span><br><span class="line"></span><br><span class="line"><span class="built_in">print</span>(<span class="string">f&quot;命中文档总数: <span class="subst">&#123;results.hits&#125;</span>&quot;</span>)</span><br><span class="line"><span class="keyword">for</span> doc <span class="keyword">in</span> results:</span><br><span class="line">    <span class="built_in">print</span>(<span class="string">f&quot;ID: <span class="subst">&#123;doc[<span class="string">&#x27;id&#x27;</span>]&#125;</span> | 标题: <span class="subst">&#123;doc[<span class="string">&#x27;title&#x27;</span>]&#125;</span> | 得分: <span class="subst">&#123;doc[<span class="string">&#x27;score&#x27;</span>]&#125;</span>&quot;</span>)</span><br></pre></td></tr></table></figure>
+
+<hr>
+<h2 id="六、生产环境调优与最佳实践"><a href="#六、生产环境调优与最佳实践" class="headerlink" title="六、生产环境调优与最佳实践"></a>六、生产环境调优与最佳实践</h2><ol>
+<li><strong>独立部署 ZooKeeper 集群</strong>：严禁在生产环境中使用 Solr 内置的 Embedded ZooKeeper；应部署独立的 3 节点或 5 节点 ZooKeeper Ensemble，并为其配置独立的 SSD 磁盘以保证 <code>txlog</code> 写入低延迟。</li>
+<li><strong>合理规划分片数（Shard Count）</strong>：Shard 数量在 Collection 创建后无法直接缩减（扩容需使用 <code>SPLITSHARD</code> API）。应根据单分片建议容量（通常控制单 Shard 索引体积在 20GB–50GB 或文档数千万级以内）提前规划，避免过度分片（Oversharding）导致分散-聚合阶段的网络开销激增。</li>
+<li><strong>控制内存分配与 OS Page Cache</strong>：Lucene 底层重度依赖操作系统的 <code>MMapDirectory</code> 内存映射机制。生产环境应<strong>避免将全部物理内存分配给 Solr JVM Heap</strong>，建议 JVM 堆内存不超过物理内存的 50%（通常控制在 8GB–31GB 之间以保留指针压缩特性），将剩余内存留给 OS Page Cache 缓存倒排索引文件。</li>
+<li><strong>善用 <code>autoSoftCommit</code> 与 <code>autoCommit</code></strong>：禁止客户端在每次 <code>add</code> 请求时携带 <code>commit=true</code>（频繁触发 Hard Commit 会导致严重的磁盘 I&#x2F;O 抖动与 Segment 碎片化）。应统一在 <code>solrconfig.xml</code> 中配置合理的 <code>autoSoftCommit</code>（如 1000ms）与 <code>autoCommit</code>（如 15000ms，<code>openSearcher=false</code>）。</li>
+</ol>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg">TeaTang</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg/1634fbdff510/">https://blog.tbf1211.xx.kg/1634fbdff510/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://blog.tbf1211.xx.kg" target="_blank">1024 维度</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E4%B8%AD%E9%97%B4%E4%BB%B6/">中间件</a><a class="post-meta__tags" href="/tags/Solr/">Solr</a><a class="post-meta__tags" href="/tags/2026/">2026</a><a class="post-meta__tags" href="/tags/%E5%88%86%E5%B8%83%E5%BC%8F/">分布式</a></div><div class="post-share"><div class="social-share" data-image="/img/cover/default_cover-01.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/e24771e9bb26/" title="集群拓扑与容错数学模型详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-14.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">集群拓扑与容错数学模型详解</div></div><div class="info-2"><div class="info-item-1"> 集群拓扑与容错数学模型是分布式系统设计的理论基石。它通过**图论（Graph Theory）刻画节点间的互联结构与网络瓶颈，利用组合数学（Combinatorics）证明法定人数（Quorum）的交集一致性，并借助概率论与马尔可夫过程（Markov Processes）**量化系统在硬件故障、网络分区与恶意行为下的可用性与数据持久性。  核心命题：任何分布式集群的容错设计本质上都是在一致性（Consistency）、可用性（Availability）、网络容错半径与硬件冗余成本之间寻找严格的数学平衡点。    一、关键概念定义 集群拓扑图（Cluster Topology Graph）：将分布式集群抽象为无向或有向图 $G &#x3D; (V, E)$，其中顶点集 $V$ 表示计算&#x2F;存储节点（$|V| &#x3D; N$），边集 $E$ 表示节点间的物理或逻辑通信链路。 节点连通度（Vertex Connectivity, $\kappa(G)$）：使图 $G$ 失去连通性（发生网络分区）或退化为平凡图所需移除的最少节点数。 网络直径（Network Diameter...</div></div></div></a><a class="pagination-related" href="/4bb51d24f26c/" title="WXT 浏览器扩展开发详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-25.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">WXT 浏览器扩展开发详解</div></div><div class="info-2"><div class="info-item-1"> WXT (Web Extension Tools) 是一个基于 Vite 构建的下一代开源浏览器扩展开发框架。它借鉴了 Nuxt 的开发体验，通过基于文件系统的入口约定、自动化的 Manifest 生成、原生 TypeScript 支持以及跨浏览器（MV2&#x2F;MV3）构建管线，解决了传统浏览器扩展开发中的工程化痛点。  核心定位：WXT 旨在将现代前端工程化（HMR 热更新、自动导入、模块化构建）无缝引入浏览器扩展生态，使开发者能够以编写现代 Web 应用的方式构建跨浏览器的高性能扩展程序。    一、为什么需要 WXT？在传统的浏览器扩展（Web Extension）开发中，开发者通常面临以下工程化障碍：  Manifest 维护繁琐：需要手动编写并同步 manifest.json 中的权限、脚本路径、图标与匹配规则，且 Chrome（强制 MV3）与 Firefox&#x2F;Safari（对 MV2&#x2F;MV3 的支持差异）配置存在割裂。 开发调试体验差：原生扩展缺乏模块热替换（HMR），修改 Popup 页面或 Content Script 后往往需要手动...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/89605e120615/" title="Solr 全文检索服务器详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-26.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2024-06-24</div><div class="info-item-2">Solr 全文检索服务器详解</div></div><div class="info-2"><div class="info-item-1"> Solr 是 Apache Lucene 项目的开源搜索平台，它基于 Java 构建，提供强大的全文检索功能、分布式搜索、高亮显示、分面搜索、实时索引等功能。作为一个独立的、企业级的搜索服务器，Solr 允许开发者通过 RESTful HTTP&#x2F;XML&#x2F;JSON 接口来索引、查询数据，使其成为构建高性能搜索应用的理想选择。  核心思想：Solr 是一个基于 Lucene 的企业级搜索服务器，提供 RESTful API，支持全文检索、分布式、高亮、分面、实时索引等功能，通过配置 Schema 和数据源，实现高效、灵活的搜索服务。   一、Solr 简介1.1 什么是 Solr？Solr 是 Apache Lucene 项目的一个子项目。Lucene 是一个高性能的全文检索库，而 Solr 则是在 Lucene 的基础上，提供了一个生产级的搜索服务器，它解决了 Lucene 本身只是一个库，需要大量开发工作包一层才能对外提供服务的问题。Solr 提供了更完整、更易用的搜索解决方案，包括：  RESTful API：通过 HTTP 提供 JSON、XML、CSV...</div></div></div></a><a class="pagination-related" href="/9ed85cc18e8a/" title="CSP并发模型详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-26.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-02-16</div><div class="info-item-2">CSP并发模型详解</div></div><div class="info-2"><div class="info-item-1">在构建现代高性能、可伸缩的软件系统时，并发编程是不可或缺的。众多并发模型中，Communicating Sequential Processes (CSP) 以其独特的通信机制和强大的概念简洁性，在业界，特别是在 Go 语言中，获得了广泛应用。  Communicating Sequential Processes (CSP)，即通信顺序进程，是由英国计算机科学家 Tony Hoare 于 1978 年提出的一种形式化语言和数学理论。CSP 的核心思想是，独立运行的顺序进程通过消息传递进行通信和同步，而不是通过共享内存来协作。 这种模型极大地简化了并发程序的推理和安全性，避免了传统共享内存模型中常见的竞态条件（Race Condition）和死锁（Deadlock）等问题。  核心原则：并发实体不通过共享内存进行通信；相反，它们通过通信来共享内存。 （”Do not communicate by sharing memory; instead, share memory by communicating.” - Go Proverb）    一、并发与并行：基本概念澄清在深入 C...</div></div></div></a><a class="pagination-related" href="/cb23f6f116e2/" title="XHTTP 协议详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-20.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-05-15</div><div class="info-item-2">XHTTP 协议详解</div></div><div class="info-2"><div class="info-item-1"> XHTTP 是一种新兴的、高度可定制的底层传输代理协议（常用于科学上网、高性能隧道转发以及抗封锁代理工具如 Xray&#x2F;V2Ray 生态中）。它的核心设计理念是**“全景式模拟真实 HTTP 流量”**，通过将代理数据完美地伪装成标准的 HTTP&#x2F;1.1 或 HTTP&#x2F;2 请求与响应，从而绕过深度包检测 (DPI, Deep Packet Inspection) 的封锁。  核心思想：  极致伪装： 不仅复用真实的 HTTP 语义（Method, Path, Headers, Status Code），还能自定义分块传输（Chunked Transfer）、多路复用以及协议字段混淆。 灵活性： 允许用户精确控制 HTTP 报文的每一个角落，使得代理流量在防火墙眼中与普通的网页浏览或 API 调用毫无二致。 解耦传输： 将上层加密协议（如 VMess, VLESS, Trojan 等）与底层传输载体（TCP&#x2F;TLS&#x2F;HTTP）解耦，专注于提供强大的 HTTP 兼容载体。     一、为什么需要 XHTTP 协议？在现代网络环境中，传...</div></div></div></a><a class="pagination-related" href="/6bd4c7be8be1/" title="余弦相似度 (Cosine Similarity) 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-01.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-02-25</div><div class="info-item-2">余弦相似度 (Cosine Similarity) 详解</div></div><div class="info-2"><div class="info-item-1"> 余弦相似度 (Cosine Similarity) 是一种衡量两个非零向量之间方向性的度量方法。它通过计算两个向量在多维空间中夹角的余弦值来评估它们的相似程度。当两个向量的方向越接近，它们的夹角越小，余弦值越大，表示它们越相似；反之，当两个向量方向越垂直，夹角越大，余弦值越小，表示它们相似度越低。余弦相似度广泛应用于文本挖掘、信息检索、推荐系统等领域，尤其适用于处理高维数据，并且对数据维度上的量级差异不敏感。  核心思想：余弦相似度忽略了向量的长度（大小），只关注向量方向上的差异。它将向量间的相似性转化为其夹角的余弦值，夹角越小，方向越一致，相似度越高。这使得它在处理文本频率等只关注词语相对重要性而非绝对数量的场景中表现出色。   一、为什么需要余弦相似度？在许多数据分析和机器学习任务中，我们需要量化两个数据对象之间的相似性。常见的方法是计算它们之间的距离，例如欧几里得距离 (Euclidean Distance)。然而，欧几里得距离在某些场景下存在局限性：  对向量长度敏感：欧几里得距离会受到向量绝对大小的影响。如果两个向量的方向一致，但其中一个向量的模（长度）非常大，欧几里...</div></div></div></a><a class="pagination-related" href="/147e095590e6/" title="Golang Lo库详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-20.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-03-02</div><div class="info-item-2">Golang Lo库详解</div></div><div class="info-2"><div class="info-item-1"> Lo 是一个用 Go 语言编写的现代化通用实用工具库，它提供了大量受函数式编程启发的高效、类型安全的工具函数。它利用 Go 1.18 引入的泛型特性，旨在简化对集合、管道、字符串、数字等常见数据结构和操作的处理，从而提高代码的简洁性、可读性和开发效率，减少样板代码。  核心思想：  函数式编程风格：提供 Map, Filter, Reduce 等函数，以声明式而非命令式的方式处理数据。 泛型支持：充分利用 Go 1.18+ 的泛型，提供编译时类型安全，避免 interface{} 和运行时反射的开销。 简化复杂操作：将常见的迭代、转换、筛选、聚合等逻辑封装成简洁的函数调用。 提高代码可读性：通过链式调用等方式，使数据处理流程清晰直观。     一、为什么选择 Lo 库？Go 语言以其简洁、高效和内置并发特性而闻名。然而，在 Go 1.18 之前，由于缺少泛型，开发者在处理不同类型集合的常见操作（如映射、过滤、查找）时，通常需要编写大量的样板代码（手动循环、类型断言），或者使用 interface&#123;&#125; 结合反射来编写通用函数，但这会牺牲类型安全性和性能。 传统...</div></div></div></a><a class="pagination-related" href="/6f8ef9bd5860/" title="SQLite 详细教程：从入门到实践"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-11.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2024-05-17</div><div class="info-item-2">SQLite 详细教程：从入门到实践</div></div><div class="info-2"><div class="info-item-1"> SQLite 是一个非常流行且强大的嵌入式关系型数据库管理系统。它与其他数据库（如 MySQL、PostgreSQL）最大的不同在于，它不是一个独立的服务器进程，而是以库的形式被集成到应用程序中。这意味着 SQLite 数据库是一个单一的文件，易于部署、备份和传输。它零配置、无服务器、自包含的特性，使其成为移动应用、桌面应用、小型网站、物联网设备以及开发测试等场景的理想选择。  核心思想：将一个完整的关系型数据库引擎，集成到一个文件和最小的内存占用中，提供 SQL 能力且无需独立服务器进程。    一、什么是 SQLite？SQLite 是一个 C 语言库，实现了一个小型、快速、自包含的 SQL 数据库引擎。它的名字“Lite”就说明了它的轻量级特性。 核心特点：  无服务器 (Serverless): 与传统的客户端-服务器模式数据库不同，SQLite 应用程序直接读写磁盘上的数据库文件，无需独立的数据库服务器进程。 零配置 (Zero-configuration): 无需安装、配置或管理。你只需直接使用其库。 自包含 (Self-contained): 作为一个单一的文件，...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">TeaTang</div><div class="author-info-description"></div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">716</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">270</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">105</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/teatang"><i class="fab fa-github"></i><span>GitHub主页</span></a><div class="card-info-social-icons"><a class="social-icon" href="mailto:tea.tang1211@gmail.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">网站更多功能即将上线，敬请期待！</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E6%A0%B8%E5%BF%83%E6%A6%82%E5%BF%B5%E4%B8%8E%E7%89%A9%E7%90%86%E6%9E%B6%E6%9E%84"><span class="toc-text">一、核心概念与物理架构</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-1-%E5%85%B3%E9%94%AE%E6%A6%82%E5%BF%B5%E5%AE%9A%E4%B9%89"><span class="toc-text">1.1 关键概念定义</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-2-Replica-%E7%9A%84%E4%B8%89%E7%A7%8D%E7%B1%BB%E5%9E%8B"><span class="toc-text">1.2 Replica 的三种类型</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-3-%E9%9B%86%E7%BE%A4%E6%8B%93%E6%89%91%E4%B8%8E%E5%AE%B9%E9%94%99%E6%95%B0%E5%AD%A6%E6%A8%A1%E5%9E%8B"><span class="toc-text">1.3 集群拓扑与容错数学模型</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E5%88%86%E5%B8%83%E5%BC%8F%E5%86%99%E5%85%A5%E4%B8%8E%E8%B7%AF%E7%94%B1%E6%9C%BA%E5%88%B6%EF%BC%88Write-Path%EF%BC%89"><span class="toc-text">二、分布式写入与路由机制（Write Path）</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E6%96%87%E6%A1%A3%E8%B7%AF%E7%94%B1%E7%AE%97%E6%B3%95"><span class="toc-text">2.1 文档路由算法</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-%E5%88%86%E5%B8%83%E5%BC%8F%E5%86%99%E5%85%A5%E6%B5%81%E7%A8%8B"><span class="toc-text">2.2 分布式写入流程</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-3-%E8%BF%91%E5%AE%9E%E6%97%B6%EF%BC%88NRT%EF%BC%89%E4%B8%8E%E6%8F%90%E4%BA%A4%E6%9C%BA%E5%88%B6"><span class="toc-text">2.3 近实时（NRT）与提交机制</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E5%88%86%E5%B8%83%E5%BC%8F%E6%A3%80%E7%B4%A2%E6%9C%BA%E5%88%B6%EF%BC%88Read-Path%EF%BC%89"><span class="toc-text">三、分布式检索机制（Read Path）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E9%AB%98%E5%8F%AF%E7%94%A8%E4%B8%8E%E6%95%85%E9%9A%9C%E8%BD%AC%E7%A7%BB%EF%BC%88Failover%EF%BC%89"><span class="toc-text">四、高可用与故障转移（Failover）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E7%BC%96%E7%A8%8B%E5%AE%9E%E8%B7%B5%EF%BC%9AZooKeeper-%E6%84%9F%E7%9F%A5%E5%AE%A2%E6%88%B7%E7%AB%AF%E8%BF%9E%E6%8E%A5"><span class="toc-text">五、编程实践：ZooKeeper 感知客户端连接</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E7%94%9F%E4%BA%A7%E7%8E%AF%E5%A2%83%E8%B0%83%E4%BC%98%E4%B8%8E%E6%9C%80%E4%BD%B3%E5%AE%9E%E8%B7%B5"><span class="toc-text">六、生产环境调优与最佳实践</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-21.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"/></a><div class="content"><a class="title" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景">黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景</a><time datetime="2026-11-19T22:24:00.000Z" title="发表于 2026-11-20 06:24:00">2026-11-20</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-25.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Rust GPUI 架构解析与高性能原生 GUI 研发指南"/></a><div class="content"><a class="title" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南">Rust GPUI 架构解析与高性能原生 GUI 研发指南</a><time datetime="2026-10-27T22:24:00.000Z" title="发表于 2026-10-28 06:24:00">2026-10-28</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-04.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"/></a><div class="content"><a class="title" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入">Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入</a><time datetime="2026-10-25T22:24:00.000Z" title="发表于 2026-10-26 06:24:00">2026-10-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-03.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark SQL 核心原理解析与实战操作指南"/></a><div class="content"><a class="title" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南">Apache Spark SQL 核心原理解析与实战操作指南</a><time datetime="2026-10-23T22:24:00.000Z" title="发表于 2026-10-24 06:24:00">2026-10-24</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-28.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark (Scala) 核心接口与算子深度解析"/></a><div class="content"><a class="title" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析">Apache Spark (Scala) 核心接口与算子深度解析</a><time datetime="2026-10-21T22:24:00.000Z" title="发表于 2026-10-22 06:24:00">2026-10-22</time></div></div></div></div></div></div></main><footer id="footer" style="background-image: url(/img/cover/default_cover-01.jpg);"><div class="footer-flex"><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">我的轨迹</div><div class="footer-flex-content"><a href="/archives/2023/" target="_blank" title="🆕 2023">🆕 2023</a><a href="/archives/2024/" target="_blank" title="🆒 2024">🆒 2024</a><a href="/archives/2025/" target="_blank" title="👨‍👩‍👦 2025">👨‍👩‍👦 2025</a><a href="/archives/2026/" target="_blank" title="🆙 2026">🆙 2026</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">维度</div><div class="footer-flex-content"><a href="/categories/" target="_blank" title="📁 分类">📁 分类</a><a href="/tags/" target="_blank" title="🔖 标签">🔖 标签</a><a href="/categories/" target="_blank" title="📽️ 时间线">📽️ 时间线</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">其他</div><div class="footer-flex-content"><a href="/shuoshuo" target="_blank" title="💬 说说">💬 说说</a></div></div></div></div><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2023 - 2026 By TeaTang</span><span class="framework-info"><span class="footer-separator">|</span><span>框架 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://hexo.io">Hexo</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.7.3"></script><script src="/js/main.js?v=5.7.3"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload@19.1.3/dist/lazyload.iife.min.js"></script><div class="js-pjax"><script>(() => {
+  const changeScriptToMath = article => {
+    article.querySelectorAll('script[type^="math/tex"]').forEach(el => {
+      const display = /mode=display/.test(el.type)
+      const node = document.createElement(display ? 'div' : 'span')
+      node.textContent = display
+        ? `$$${el.textContent}$$`
+        : `$${el.textContent}$`
+      el.parentNode.replaceChild(node, el)
+    })
+  }
+
+  const loadMathjax = () => {
+    const article = document.getElementById('article-container')
+    if (!article || article.querySelector('.hbe-container')) return
+    changeScriptToMath(article)
+
+    if (!window.MathJax) {
+      window.MathJax = {
+        loader: {
+          load: [
+            // Four font extension packages (optional)
+            //- '[tex]/bbm',
+            //- '[tex]/bboldx',
+            //- '[tex]/dsfont',
+            '[tex]/mhchem',
+            'ui/lazy'
+          ],
+          paths: {
+            'mathjax-newcm': '[mathjax]/../@mathjax/mathjax-newcm-font',
+
+            //- // Four font extension packages (optional)
+            //- 'mathjax-bbm-extension': '[mathjax]/../@mathjax/mathjax-bbm-font-extension',
+            //- 'mathjax-bboldx-extension': '[mathjax]/../@mathjax/mathjax-bboldx-font-extension',
+            //- 'mathjax-dsfont-extension': '[mathjax]/../@mathjax/mathjax-dsfont-font-extension',
+            'mathjax-mhchem-extension': '[mathjax]/../@mathjax/mathjax-mhchem-font-extension'
+          }
+        },
+        output: {
+          font: 'mathjax-newcm',
+        },
+        tex: {
+          inlineMath: [['$', '$'], ['\\(', '\\)']],
+          tags: 'none',
+          packages: {
+            '[+]': [
+              'mhchem'
+            ]
+          }
+        },
+        chtml: {
+          scale: 1.1
+        },
+        options: {
+          lazyMargin: '200px',
+          enableMenu: true,
+          menuOptions: {
+            settings: {
+              enrich: false  // Turn off Braille and voice narration text automatic generation
+            }
+          },
+        }
+      }
+
+      const script = document.createElement('script')
+      script.src = 'https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-mml-chtml.min.js'
+      script.id = 'MathJax-script'
+      script.async = true
+      document.head.appendChild(script)
+    } else {
+      MathJax.typesetClear()
+      MathJax.typesetPromise([ article ])
+    }
+  }
+
+  btf.addGlobalFn('encrypt', loadMathjax, 'mathjax')
+  if (window.pjax) loadMathjax()
+  else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadMathjax)
+  else loadMathjax()
+})()</script><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}<\/body><\/html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (false) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@12.4.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (theme in value) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const destroyChart = canvas => {
+    const chart = canvas && window.Chart && Chart.getChart(canvas)
+    if (chart) chart.destroy()
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, destroy its chart and remove it to avoid rendering duplicates
+      if (existingCanvas) {
+        destroyChart(existingCanvas)
+        existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Destroy all charts before navigating away to avoid leaks
+  btf.addGlobalFn('pjaxSendOnce', () => {
+    document.querySelectorAll('.chartjs-wrap canvas').forEach(destroyChart)
+  }, 'chartjs')
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/btf.js"></script><script data-pjax src="/self/wordcloud.js"></script><canvas class="fireworks" mobile="false"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/fireworks.min.js"></script><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-ribbon.min.js" size="40" alpha="0.4" zIndex="1000" mobile="false" data-click="ture"></script><script id="canvas_nest" defer="defer" color="0,200,200" opacity="0.7" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js" defer="defer"></script><script>document.addEventListener('DOMContentLoaded', () => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([data-fancybox])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: false,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => {
+      try {
+        fn()
+      } catch (err) {
+        console.debug('Pjax callback failed:', err)
+      }
+    })
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      if (!item.parentNode) return
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || ''
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    const responseURL = e.request && e.request.responseURL
+    if (e.request && e.request.status === 404) {
+      true
+        ? pjax.loadUrl('/404.html')
+        : responseURL && (window.location.href = responseURL)
+    } else if (responseURL) {
+      window.location.href = responseURL
+    }
+  })
+})</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章" type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.7.3"></script></div></div></body></html>
