@@ -282,20 +282,33 @@ for x in main_generator_new():
 *   **生成器 (Generators)**：主要用于按需生成数据序列，实现惰性计算，节约内存。它们是**生产者**。
 *   **协程 (Coroutines)**：是生成器的推广，它们不仅能生产数据 (通过 `yield` 值)，还能消费数据 (通过 `send()` 接收值)。它们可以用于实现更复杂的异步和并发任务调度。在 Python 3.5 引入 `async/await` 语法糖之后，协程得到了更明确的定义和更广泛的应用。`async def` 定义的函数就是协程，其核心也是基于 `yield from`（在底层实现上）。
 
-```mermaid
-graph TD
-    A[函数] --> B{是否包含 yield?}
-    B -- Yes --> C[生成器 Generator]
-    B -- No --> D[普通函数]
+{% mermaid %}
+flowchart TD
+    A["<b>函数</b>"] --> B{"是否包含 yield?"}
+    B -- Yes --> C["<b>生成器 Generator</b>"]
+    B -- No --> D["普通函数"]
 
-    C --> E{是否仅用于迭代?}
-    E -- Yes --> F[简单的惰性序列生产者]
-    E -- No --> G[协程 Coroutine]
+    C --> E{"是否仅用于迭代?"}
+    E -- Yes --> F["简单的惰性序列生产者"]
+    E -- No --> G["<b>协程 Coroutine</b>"]
 
-    G -- 使用 send(), throw() --> H[实现双向通信和高级流控制]
-    G -- Python 3.5+ --> I[async/await 语法糖]
-    I --> J[异步编程框架 (如 asyncio)]
-```
+    G -- "使用 send(), throw()" --> H["实现双向通信和高级流控制"]
+    G -- "Python 3.5+" --> I["<b>async/await 语法糖</b>"]
+    I --> J["异步编程框架 (如 asyncio)"]
+
+    classDef rootNode fill:#64748b26,stroke:#94a3b8,stroke-width:1.5px,color:inherit
+    classDef decision fill:#f59e0b26,stroke:#fbbf24,stroke-width:1.5px,color:inherit
+    classDef genNode  fill:#3b82f626,stroke:#60a5fa,stroke-width:1.5px,color:inherit
+    classDef coroNode fill:#8b5cf626,stroke:#a78bfa,stroke-width:1.5px,color:inherit
+    classDef asyncEnd fill:#10b98126,stroke:#34d399,stroke-width:1.5px,color:inherit
+
+    class A,D rootNode
+    class B,E decision
+    class C,F genNode
+    class G,H coroNode
+    class I,J asyncEnd
+
+{% endmermaid %}
 
 ## 六、`yield` 的应用场景
 
