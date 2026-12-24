@@ -1,0 +1,1042 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>Chroma（ChromaDB）使用与架构详解 | 1024 维度</title><meta name="author" content="TeaTang"><meta name="copyright" content="TeaTang"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="Chroma（ChromaDB） 是一款开源的 AI 原生向量&#x2F;嵌入数据库（Embedding Database），专为大模型应用（RAG、语义检索、Agent 记忆）设计。它的核心特点是极简的开发者接口与渐进式架构：既可以在单个 Python 进程内以嵌入式方式零依赖持久化运行（SQLite + HNSWlib），也可以部署为独立 HTTP 服务，或在分布式场景下演进为基于 Rust">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Chroma（ChromaDB）使用与架构详解">
+<meta property="og:url" content="https://blog.tbf1211.xx.kg/8a0da1e46979/index.html">
+<meta property="og:site_name" content="1024 维度">
+<meta property="og:description" content="Chroma（ChromaDB） 是一款开源的 AI 原生向量&#x2F;嵌入数据库（Embedding Database），专为大模型应用（RAG、语义检索、Agent 记忆）设计。它的核心特点是极简的开发者接口与渐进式架构：既可以在单个 Python 进程内以嵌入式方式零依赖持久化运行（SQLite + HNSWlib），也可以部署为独立 HTTP 服务，或在分布式场景下演进为基于 Rust">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-09.jpg">
+<meta property="article:published_time" content="2026-07-18T22:24:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T08:55:07.185Z">
+<meta property="article:author" content="TeaTang">
+<meta property="article:tag" content="AI">
+<meta property="article:tag" content="向量">
+<meta property="article:tag" content="2026">
+<meta property="article:tag" content="RAG">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-09.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Chroma（ChromaDB）使用与架构详解",
+  "url": "https://blog.tbf1211.xx.kg/8a0da1e46979/",
+  "image": "https://blog.tbf1211.xx.kg/img/cover/default_cover-09.jpg",
+  "datePublished": "2026-07-18T22:24:00.000Z",
+  "dateModified": "2026-12-24T08:55:07.185Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "TeaTang",
+      "url": "https://blog.tbf1211.xx.kg"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon-1.ico"><link rel="canonical" href="https://blog.tbf1211.xx.kg/8a0da1e46979/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//fonts.googleapis.com" crossorigin=""/><meta name="google-site-verification" content="NdIUXAOVyGnnBhcrip0ksCawbdAzT0hlBZDE9u4jx6k"/><meta name="msvalidate.01" content="567E47D75E8DCF1282B9623AD914701E"/><meta name="baidu-site-verification" content="code-pE5rnuxcfD"/><link rel="stylesheet" href="/css/index.css?v=5.7.3"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const hour = new Date().getHours()
+          const start = 6
+          const end = 7
+          const isNight =
+            start < end
+                ? hour < start || hour >= end
+                : hour >= start || hour < end
+          if (theme === undefined) isNight ? activateDarkMode() : activateLightMode()
+          else theme === 'light' ? activateLightMode() : activateDarkMode()
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Titillium+Web&amp;display=swap" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":false,"top_n_per_article":1,"unescape":false,"pagination":{"enable":true,"hitsPerPage":8},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":400,"highlightFullpage":true,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: true,
+    post: true
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: {"limitCount":150,"languages":{"author":"作者: TeaTang","link":"链接: ","source":"来源: 1024 维度","info":"著作权归作者所有。商业转载请联系作者获得授权，非商业转载请注明出处。"}},
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.1/dist/infinitegrid.min.js',
+    buttonText: '加载更多',
+    errorText: '画廊加载失败'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: true,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'Chroma（ChromaDB）使用与架构详解',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="preconnect" href="https://jsd.012700.xyz"><link href="/self/btf.css" rel="stylesheet"><meta name="generator" content="Hexo 7.3.0"><link rel="alternate" href="/atom.xml" title="1024 维度" type="application/atom+xml">
+</head><body><script>window.__TAG_DATA__={"2023":197,"2024":195,"2025":230,"2026":104,"匹配模式":1,"学习技巧":5,"WebAssembly":1,"几何":2,"Three.js":2,"医学知识":24,"PHP":8,"移动开发":5,"VLESS":3,"Web技术":17,"Makefile":3,"ORM":6,"Cloudflare":3,"Server":5,"包管理":8,"名著":6,"ESP-IDF":2,"Solr":3,"API":3,"拥塞控制算法":1,"对称加密":3,"VMess":1,"Web":7,"电子元件":6,"Trojan":1,"WebView":1,"代理协议":15,"JVM":2,"测试":8,"TypeScript":12,"中间件":10,"MySQL":4,"网络安全":24,"LLM":32,"Pinia":2,"RPC":2,"WebSocket":2,"Ubuntu":1,"Pandas":1,"跨域":1,"Redis":4,"Grafana":3,"AI":51,"Hysteria2":2,"LangChain":8,"云服务":18,"源码分析":1,"世纪难题":1,"编码规范":32,"逆向工程":2,"Unicode":2,"Lint":4,"代码质量":4,"区块链":13,"内存泄漏":4,"函数式编程":5,"GUI":1,"CSS":9,"代码生成":7,"TanStackQuery":1,"乐理":11,"艺术":11,"文件系统":4,"身份认证":4,"编程语法":24,"Golang":83,"log":1,"编程技巧":7,"项目构建":31,"lxml":1,"WSL2":1,"C/C++":2,"Sass":1,"Kubernetes":1,"数据处理":2,"WebDAV":1,"装饰器":1,"UDP":3,"原型链":1,"Netlify":1,"Next.js":3,"TCP/IP":1,"构图":2,"防火墙":3,"cache":2,"数据校验":3,"微服务":3,"Flutter":1,"Godot":3,"协程":1,"哈希表":3,"Web影音":5,"Rust":25,"网络爬虫":2,"Spring":2,"前端技术":95,"XPath":1,"哈希算法":3,"网络设备":3,"Arduino":3,"NAT":1,"Vite":2,"容器技术":5,"网络技术":38,"产后知识":12,"RAID":2,"爬虫":2,"指针":1,"TUIC":1,"桌面开发":3,"消息队列":1,"Serverless":14,"Beautiful Soup":1,"Docker":11,"编码解码":2,"加密算法":12,"限流算法":1,"Telegram":1,"音乐":11,"Stylus":1,"传统医学":2,"REALITY":1,"Loki":2,"分布式系统":12,"KCP":1,"Hyper-V":2,"英语学习":18,"心理学":2,"语言版本":6,"OAuth2.0":1,"数学":4,"开发框架":1,"身份验证":1,"去中心化":13,"DNS":1,"图像处理":1,"Monorepo":2,"SQLite":2,"Gin":1,"Prometheus":4,"硬件相关":7,"电影":3,"NoSQL":1,"程序设计":107,"Python":45,"硬件协议":6,"数据库":6,"SOCKS5":1,"闭包":4,"计算机网络":130,"算法":6,"Msfvenom":1,"AWS":1,"Axios":1,"WebGL":4,"DHCP":1,"信息技术":2,"Web3.0":13,"FRP":1,"认证":1,"GitHub":3,"帧率":1,"Shadowsocks":1,"提示词":1,"Lean":1,"泛型":5,"Vue":11,"Windows":9,"Scala":5,"符号语法":4,"ESP32单片机":10,"随机数":2,"分布式":1,"Nginx":2,"科学计算":1,"CI/CD":20,"ANN":5,"元编程":3,"GDScript":3,"TailwindCSS":1,"Pydantic":1,"Gateway":1,"循环依赖":2,"嵌入式系统":32,"HTTP":7,"NumPy":2,"gRPC":1,"编程规范":2,"Cron":2,"macOS":20,"CN2":1,"网络协议":41,"JavaScript":49,"依赖注入":1,"GC":5,"网络编程":1,"TresJS":1,"AEAD":1,"React":8,"疫苗":3,"非对称加密":1,"开源协议":1,"Shell":5,"儿童教育":7,"JDBC":3,"Node.js":10,"goroutine":16,"渗透测试":5,"命令行":15,"Java":40,"数据结构":15,"大数据":1,"单词记忆":18,"数据监控":5,"SQL":1,"Linux":26,"BaaS":1,"虚拟机":3,"现代医学":5,"HLS":3,"开发工具":36,"游戏开发":5,"Requests":1,"游戏技术":1,"XML":1,"设计模式":2,"RTSP":1,"OpenCV":1,"STUN":1,"Vercel":4,"Ai":1,"异步编程":7,"向量":14,"TLS":5,"编程范式":14,"NIO":3,"模板引擎":2,"负载均衡":2,"性能优化":2,"进程管理":3,"HTTPS":2,"Metasploit":3,"Electron":1,"简谱":3,"P2P":1,"Git":11,"重放攻击":1,"浏览器扩展":1,"NAS":6,"硬件编程":32,"PostCSS":1,"并发编程":14,"HTML":7,"计算机视觉":8,"UUID":2,"Less":1,"TCP":2,"RAG":6,"PostgreSQL":4,"HTMX":1,"反盗版":1,"CMI":1,"ETH":4,"比特币":1,"AS4837/AS9929":1,"PayFi":2,"Markdown":4,"Promise":6};</script><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">732</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">272</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">105</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg fixed" id="page-header" style="background-image: url(/img/cover/default_cover-09.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">1024 维度</span></a><a class="nav-page-title" href="/"><span class="site-name">Chroma（ChromaDB）使用与架构详解</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">Chroma（ChromaDB）使用与架构详解</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-07-18T22:24:00.000Z" title="发表于 2026-07-19 06:24:00">2026-07-19</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/AI/">AI</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/AI/%E5%90%91%E9%87%8F/">向量</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">3384</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>14 分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p><strong>Chroma（ChromaDB）</strong> 是一款开源的 AI 原生向量&#x2F;嵌入数据库（Embedding Database），专为大模型应用（RAG、语义检索、Agent 记忆）设计。它的核心特点是<strong>极简的开发者接口与渐进式架构</strong>：既可以在单个 Python 进程内以嵌入式方式零依赖持久化运行（SQLite + HNSWlib），也可以部署为独立 HTTP 服务，或在分布式场景下演进为基于 Rust 与对象存储的云原生架构。</p>
+</blockquote>
+<div class="note info flat"><p>核心定位：在向量数据库选型光谱中，Chroma 位于<strong>低心智负担与 AI 原生工作流</strong>一侧——它屏蔽了复杂的集群运维与多表建模，默认将“向量 + 原文 + 元数据 + 嵌入函数”打包为统一抽象。</p>
+</div>
+
+<hr>
+<h2 id="一、关键概念定义"><a href="#一、关键概念定义" class="headerlink" title="一、关键概念定义"></a>一、关键概念定义</h2><ul>
+<li><strong>Tenant（租户）与 Database（数据库）</strong>：Chroma 的顶层逻辑隔离层级遵循 <code>Tenant -&gt; Database -&gt; Collection -&gt; Record</code>。默认存在 <code>default_tenant</code> 与 <code>default_database</code>，可在多项目或多客户场景下实现命名空间隔离。</li>
+<li><strong>Collection（集合）</strong>：逻辑上等价于关系型数据库中的“表”。每个 Collection 内部的所有向量必须拥有<strong>一致的维度</strong>与<strong>相同的距离空间（Distance Space）</strong>。</li>
+<li><strong>Record（记录）</strong>：写入 Collection 的最小数据单元，包含：<ul>
+<li><code>ids</code>：唯一字符串主键（必填）；</li>
+<li><code>embeddings</code>：浮点数向量数组（可选；省略时由绑定在集合上的嵌入函数自动计算）；</li>
+<li><code>documents</code>：原始文本内容（用于自动向量化及 <code>where_document</code> 全文过滤）；</li>
+<li><code>metadatas</code>：单层扁平键值字典，值类型支持 <code>str</code>、<code>int</code>、<code>float</code>、<code>bool</code>（用于 <code>where</code> 标量过滤）；</li>
+<li><code>uris</code>：可选字段，指向图像等外部多模态资源地址。</li>
+</ul>
+</li>
+<li><strong>Embedding Function（嵌入函数）</strong>：将文本列表批量转换为向量列表的回调接口。若创建集合时既未显式传入 <code>embeddings</code> 也未指定 <code>embedding_function</code>，Chroma 会默认下载并通过 ONNX Runtime 运行本地模型 <strong><code>all-MiniLM-L6-v2</code></strong>（384 维）。</li>
+<li><strong>Segment（段）</strong>：Chroma 内部将存储与检索拆分为两类独立段：<ul>
+<li><strong>Metadata Segment</strong>：存储主键、文档原文、元数据索引与全文检索结构；</li>
+<li><strong>Vector Segment</strong>：维护近似最近邻（ANN）向量索引。</li>
+</ul>
+</li>
+<li><strong>Distance Space（距离空间）</strong>：决定向量间相似度&#x2F;距离的计算方式，支持 <code>l2</code>（默认）、<code>cosine</code> 与 <code>ip</code>。<strong>Chroma 始终返回距离值（Distance），数值越小表示越相似</strong>。</li>
+<li><strong>WAL &#x2F; <code>embeddings_queue</code></strong>：单机持久化模式下写入 <code>chroma.sqlite3</code> 的预写队列，用于保障崩溃恢复，并按阈值批量刷入 HNSW 磁盘索引。</li>
+</ul>
+<hr>
+<h2 id="二、存储架构与部署模式"><a href="#二、存储架构与部署模式" class="headerlink" title="二、存储架构与部署模式"></a>二、存储架构与部署模式</h2><h3 id="2-1-单机嵌入式架构（SQLite-HNSWlib）"><a href="#2-1-单机嵌入式架构（SQLite-HNSWlib）" class="headerlink" title="2.1 单机嵌入式架构（SQLite + HNSWlib）"></a>2.1 单机嵌入式架构（SQLite + HNSWlib）</h3><p>在本地持久化模式（<code>PersistentClient</code>）及单机服务端（<code>chroma run</code>）下，Chroma 采用<strong>元数据落盘 SQLite + 向量落盘 HNSWlib 二进制段</strong>的混合存储结构：</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TB
+    Client[&quot;应用进程 &#x2F; HttpClient&quot;] --&gt; Server[&quot;Chroma API 层&quot;]
+
+    subgraph LocalEngine[&quot;单机存储与检索内核&quot;]
+        SQL[(&quot;chroma.sqlite3&lt;br&#x2F;&gt;• 租户&#x2F;数据库&#x2F;集合元信息&lt;br&#x2F;&gt;• documents 与 metadatas KV&lt;br&#x2F;&gt;• FTS5 全文索引&lt;br&#x2F;&gt;• embeddings_queue (WAL)&quot;)]
+        MemBuf[&quot;内存写入缓冲区&lt;br&#x2F;&gt;(Brute-force 扫描)&quot;]
+        HNSW[&quot;HNSWlib 向量段&lt;br&#x2F;&gt;&lt;segment-uuid&gt;&#x2F;&lt;br&#x2F;&gt;• header.bin &#x2F; data_level0.bin&lt;br&#x2F;&gt;• link_lists.bin &#x2F; length.bin&quot;]
+    end
+
+    Server --&gt;|1. 事务持久化记录与 WAL| SQL
+    SQL --&gt;|2. 增量加载未建图向量| MemBuf
+    MemBuf --&gt;|3. 达到 sync_threshold 刷盘| HNSW
+    Server --&gt;|where &#x2F; where_document| SQL
+    SQL --&gt;|允许 ID 集合 (Allow List)| HNSW
+    HNSW --&gt; Merge[&quot;结果归并 Top-K 与距离排序&quot;]
+    MemBuf --&gt; Merge
+  </pre></div>
+
+<p>磁盘目录结构如下：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">chroma_data/</span><br><span class="line">├── chroma.sqlite3                     # 元数据、文档原文、FTS5 全文索引、WAL 队列</span><br><span class="line">└── &lt;vector-segment-uuid&gt;/             # 集合对应的 HNSW 向量段持久化目录</span><br><span class="line">    ├── header.bin                     # 维度、元素容量上限、图参数等头信息</span><br><span class="line">    ├── data_level0.bin                # 第 0 层原始向量数据与邻居表</span><br><span class="line">    ├── length.bin                     # 向量长度/附加元信息</span><br><span class="line">    ├── link_lists.bin                 # 高层跳跃表连边关系</span><br><span class="line">    └── index_metadata.pickle          # 外部字符串 ID 与内部整型 Label 映射</span><br></pre></td></tr></table></figure>
+
+<h3 id="2-2-分布式云原生架构（Chroma-1-0-Rust-内核）"><a href="#2-2-分布式云原生架构（Chroma-1-0-Rust-内核）" class="headerlink" title="2.2 分布式云原生架构（Chroma 1.0+ Rust 内核）"></a>2.2 分布式云原生架构（Chroma 1.0+ Rust 内核）</h3><p>为突破单机 SQLite 锁竞争与 HNSW 全内存驻留瓶颈，Chroma 1.0+ 使用 <strong>Rust</strong> 重写核心服务端并引入存算分离架构：</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+    SDK[&quot;Client SDK&quot;] --&gt; FE[&quot;Query Frontend&lt;br&#x2F;&gt;(无状态接入 &#x2F; 路由)&quot;]
+    FE --&gt;|写入| Log[&quot;Log Service&lt;br&#x2F;&gt;(持久化追加日志)&quot;]
+    FE --&gt;|元信息| SysDB[&quot;SysDB&lt;br&#x2F;&gt;(Tenant&#x2F;Collection&#x2F;Segment 元数据)&quot;]
+    FE --&gt;|检索| Query[&quot;Query Service&lt;br&#x2F;&gt;(无状态查询节点)&quot;]
+    Log --&gt; Compactor[&quot;Compactor&lt;br&#x2F;&gt;(异步压缩 &#x2F; 构建索引)&quot;]
+    Compactor --&gt; OSS[(&quot;对象存储 S3 &#x2F; GCS&lt;br&#x2F;&gt;• Blockfile (元数据)&lt;br&#x2F;&gt;• SPANN 索引 (向量分片)&quot;)]
+    Compactor --&gt; SysDB
+    OSS --&gt; Query
+  </pre></div>
+
+<ul>
+<li><strong>Blockfile</strong>：面向云对象存储设计的不可变列式&#x2F;B+树风格数据块，替代单机 SQLite 承担分布式元数据与全文倒排存储。</li>
+<li><strong>SPANN 变体索引</strong>：将海量向量聚类切分为大量倒排 posting list 存放在对象存储中，查询节点仅常驻轻量聚类中心索引并按需拉取热点分片，显著降低内存成本。</li>
+</ul>
+<h3 id="2-3-四种运行模式选型"><a href="#2-3-四种运行模式选型" class="headerlink" title="2.3 四种运行模式选型"></a>2.3 四种运行模式选型</h3><table>
+<thead>
+<tr>
+<th align="left">模式</th>
+<th align="left">初始化方式</th>
+<th align="left">外部依赖</th>
+<th align="left">适用场景</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>内存模式</strong></td>
+<td align="left"><code>chromadb.EphemeralClient()</code></td>
+<td align="left">无</td>
+<td align="left">单元测试、临时脚本</td>
+</tr>
+<tr>
+<td align="left"><strong>本地持久化</strong></td>
+<td align="left"><code>chromadb.PersistentClient(path=...)</code></td>
+<td align="left">无</td>
+<td align="left">单进程 CLI、桌面应用、原型验证</td>
+</tr>
+<tr>
+<td align="left"><strong>独立 C&#x2F;S 模式</strong></td>
+<td align="left"><code>chroma run</code> + <code>HttpClient</code></td>
+<td align="left">独立 Chroma 进程</td>
+<td align="left"><strong>多 Worker Web 后端</strong>、跨语言共享</td>
+</tr>
+<tr>
+<td align="left"><strong>分布式集群</strong></td>
+<td align="left">K8s 部署 &#x2F; Chroma Cloud</td>
+<td align="left">对象存储 + 服务组件</td>
+<td align="left">大规模多租户、高可用存算分离</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="三、距离度量与过滤机制"><a href="#三、距离度量与过滤机制" class="headerlink" title="三、距离度量与过滤机制"></a>三、距离度量与过滤机制</h2><h3 id="3-1-三种距离函数与换算公式"><a href="#3-1-三种距离函数与换算公式" class="headerlink" title="3.1 三种距离函数与换算公式"></a>3.1 三种距离函数与换算公式</h3><p>Chroma 底层 HNSWlib 统一遵循 <strong>“距离越小越相似”</strong> 的语义：</p>
+<table>
+<thead>
+<tr>
+<th align="left">配置值 (<code>space</code>)</th>
+<th align="left">计算公式</th>
+<th align="left">值域</th>
+<th align="left">使用提示</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong><code>l2</code></strong>（默认）</td>
+<td align="left">$d_{\text{L2}}(\mathbf{u}, \mathbf{v}) &#x3D; \sum_{i&#x3D;1}^{d} (u_i - v_i)^2$</td>
+<td align="left">$[0, +\infty)$</td>
+<td align="left"><strong>平方欧氏距离</strong>（未开平方）；完全相同为 <code>0</code></td>
+</tr>
+<tr>
+<td align="left"><strong><code>cosine</code></strong></td>
+<td align="left">$d_{\text{cos}}(\mathbf{u}, \mathbf{v}) &#x3D; 1 - \dfrac{\mathbf{u} \cdot \mathbf{v}}{|\mathbf{u}|_2 |\mathbf{v}|_2}$</td>
+<td align="left">$[0, 2]$</td>
+<td align="left"><code>0</code> 为同向完全一致，<code>1</code> 为正交，<code>2</code> 为反向</td>
+</tr>
+<tr>
+<td align="left"><strong><code>ip</code></strong></td>
+<td align="left">$d_{\text{ip}}(\mathbf{u}, \mathbf{v}) &#x3D; 1 - \mathbf{u} \cdot \mathbf{v}$</td>
+<td align="left">$(-\infty, +\infty)$</td>
+<td align="left">向量<strong>已做 $L_2$ 归一化</strong>时，排序结果与 <code>cosine</code> 等价</td>
+</tr>
+</tbody></table>
+<p>将 <code>cosine</code> 距离转换为常见的余弦相似度（Cosine Similarity）：</p>
+<p>$$\text{similarity}<em>{\text{cos}}(\mathbf{u}, \mathbf{v}) &#x3D; 1 - d</em>{\text{cos}}(\mathbf{u}, \mathbf{v})$$</p>
+<p>因此，若业务设定“仅保留余弦相似度 $\ge 0.75$ 的召回片段”，过滤条件应写为 <strong><code>distance &lt;= 0.25</code></strong>。</p>
+<h3 id="3-2-查询过滤表达式"><a href="#3-2-查询过滤表达式" class="headerlink" title="3.2 查询过滤表达式"></a>3.2 查询过滤表达式</h3><p>Chroma 区分两套过滤参数：</p>
+<ol>
+<li><strong>元数据过滤（<code>where</code>）</strong>：<ul>
+<li>比较：<code>$eq</code>、<code>$ne</code>、<code>$gt</code>、<code>$gte</code>、<code>$lt</code>、<code>$lte</code>；</li>
+<li>集合：<code>$in</code>、<code>$nin</code>；</li>
+<li>逻辑：<code>$and</code>、<code>$or</code>（<strong>多个条件必须用 <code>$and</code> &#x2F; <code>$or</code> 列表显式包裹</strong>）。</li>
+</ul>
+</li>
+<li><strong>文档文本过滤（<code>where_document</code>）</strong>：<ul>
+<li>子串：<code>$contains</code>、<code>$not_contains</code>（借助底层 FTS5 &#x2F; 倒排加速）；</li>
+<li>正则：<code>$regex</code>、<code>$not_regex</code>（Chroma 1.0+ 支持）；</li>
+<li>逻辑：<code>$and</code>、<code>$or</code>。</li>
+</ul>
+</li>
+</ol>
+<blockquote>
+<p><strong>低选择性过滤警告</strong>：Chroma 会先从 Metadata Segment 取出满足过滤条件的允许 ID 集合，再约束 HNSW 搜索。如果过滤比例极高（例如仅保留全局 $0.1%$ 的数据），图遍历容易因为大量邻居被过滤标记而损失召回或变慢；此类强隔离维度（如租户）应优先拆分为独立的 Collection 或 Database。</p>
+</blockquote>
+<hr>
+<h2 id="四、Python-编程实践（chromadb）"><a href="#四、Python-编程实践（chromadb）" class="headerlink" title="四、Python 编程实践（chromadb）"></a>四、Python 编程实践（<code>chromadb</code>）</h2><h3 id="4-1-生产推荐写法：显式传入-embeddings"><a href="#4-1-生产推荐写法：显式传入-embeddings" class="headerlink" title="4.1 生产推荐写法：显式传入 embeddings"></a>4.1 生产推荐写法：显式传入 <code>embeddings</code></h3><p>相比将 Embedding HTTP 调用隐藏在 <code>EmbeddingFunction</code> 回调内部，生产 RAG 服务通常更推荐<strong>在业务层显式完成批量向量化（便于做限流、重试、缓存与异步并发）</strong>，再直接将 <code>embeddings</code> 写入和查询 Chroma：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">pip install <span class="attr">-U</span> chromadb</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br><span class="line">77</span><br><span class="line">78</span><br><span class="line">79</span><br><span class="line">80</span><br><span class="line">81</span><br><span class="line">82</span><br><span class="line">83</span><br><span class="line">84</span><br><span class="line">85</span><br><span class="line">86</span><br><span class="line">87</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">from</span> __future__ <span class="keyword">import</span> annotations</span><br><span class="line"></span><br><span class="line"><span class="keyword">import</span> chromadb</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">create_collection_example</span>(<span class="params">path: <span class="built_in">str</span> = <span class="string">&quot;./chroma_data&quot;</span></span>) -&gt; <span class="literal">None</span>:</span><br><span class="line">    client = chromadb.<span class="title function_ invoke__">PersistentClient</span>(path=path)</span><br><span class="line"></span><br><span class="line">    <span class="comment"># Chroma 1.0+ 推荐使用 configuration=&#123;&quot;hnsw&quot;: &#123;...&#125;&#125;；</span></span><br><span class="line">    <span class="comment"># 若使用旧版 0.4/0.5，对应写法为 metadata=&#123;&quot;hnsw:space&quot;: &quot;cosine&quot;, &quot;hnsw:M&quot;: 16&#125;</span></span><br><span class="line">    collection = client.<span class="title function_ invoke__">get_or_create_collection</span>(</span><br><span class="line">        name=<span class="string">&quot;knowledge_chunks&quot;</span>,</span><br><span class="line">        configuration=&#123;</span><br><span class="line">            <span class="string">&quot;hnsw&quot;</span>: &#123;</span><br><span class="line">                <span class="string">&quot;space&quot;</span>: <span class="string">&quot;cosine&quot;</span>,</span><br><span class="line">                <span class="string">&quot;ef_construction&quot;</span>: <span class="number">200</span>,</span><br><span class="line">                <span class="string">&quot;max_neighbors&quot;</span>: <span class="number">16</span>,  <span class="comment"># 等价于 HNSW 的 M</span></span><br><span class="line">                <span class="string">&quot;ef_search&quot;</span>: <span class="number">100</span>,</span><br><span class="line">            &#125;</span><br><span class="line">        &#125;,</span><br><span class="line">    )</span><br><span class="line"></span><br><span class="line">    <span class="comment"># 1. 幂等批量写入（upsert: id 存在则覆盖更新，不存在则新增）</span></span><br><span class="line">    collection.<span class="title function_ invoke__">upsert</span>(</span><br><span class="line">        ids=[<span class="string">&quot;c1&quot;</span>, <span class="string">&quot;c2&quot;</span>, <span class="string">&quot;c3&quot;</span>],</span><br><span class="line">        embeddings=[</span><br><span class="line">            [<span class="number">0.90</span>, <span class="number">0.10</span>, <span class="number">0.05</span>, <span class="number">0.00</span>],</span><br><span class="line">            [<span class="number">0.10</span>, <span class="number">0.92</span>, <span class="number">0.08</span>, <span class="number">0.01</span>],</span><br><span class="line">            [<span class="number">0.88</span>, <span class="number">0.12</span>, <span class="number">0.06</span>, <span class="number">0.02</span>],</span><br><span class="line">        ],</span><br><span class="line">        documents=[</span><br><span class="line">            <span class="string">&quot;Milvus 采用存算分离与 Sealed Segment 架构&quot;</span>,</span><br><span class="line">            <span class="string">&quot;PostgreSQL 配合 pgvector 适合强事务一致性场景&quot;</span>,</span><br><span class="line">            <span class="string">&quot;Chroma 单机模式使用 SQLite 与 HNSWlib 持久化&quot;</span>,</span><br><span class="line">        ],</span><br><span class="line">        metadatas=[</span><br><span class="line">            &#123;<span class="string">&quot;topic&quot;</span>: <span class="string">&quot;vector_db&quot;</span>, <span class="string">&quot;year&quot;</span>: <span class="number">2024</span>, <span class="string">&quot;published&quot;</span>: <span class="literal">True</span>&#125;,</span><br><span class="line">            &#123;<span class="string">&quot;topic&quot;</span>: <span class="string">&quot;rdbms&quot;</span>, <span class="string">&quot;year&quot;</span>: <span class="number">2025</span>, <span class="string">&quot;published&quot;</span>: <span class="literal">True</span>&#125;,</span><br><span class="line">            &#123;<span class="string">&quot;topic&quot;</span>: <span class="string">&quot;vector_db&quot;</span>, <span class="string">&quot;year&quot;</span>: <span class="number">2025</span>, <span class="string">&quot;published&quot;</span>: <span class="literal">True</span>&#125;,</span><br><span class="line">        ],</span><br><span class="line">    )</span><br><span class="line"></span><br><span class="line">    <span class="comment"># 2. 向量近邻检索 + 元数据复合过滤 + 文档子串过滤</span></span><br><span class="line">    res = collection.<span class="title function_ invoke__">query</span>(</span><br><span class="line">        query_embeddings=[[<span class="number">0.89</span>, <span class="number">0.11</span>, <span class="number">0.04</span>, <span class="number">0.01</span>]],</span><br><span class="line">        n_results=<span class="number">2</span>,</span><br><span class="line">        where=&#123;</span><br><span class="line">            <span class="string">&quot;$and&quot;</span>: [</span><br><span class="line">                &#123;<span class="string">&quot;topic&quot;</span>: &#123;<span class="string">&quot;$eq&quot;</span>: <span class="string">&quot;vector_db&quot;</span>&#125;&#125;,</span><br><span class="line">                &#123;<span class="string">&quot;year&quot;</span>: &#123;<span class="string">&quot;$gte&quot;</span>: <span class="number">2024</span>&#125;&#125;,</span><br><span class="line">                &#123;<span class="string">&quot;published&quot;</span>: <span class="literal">True</span>&#125;,</span><br><span class="line">            ]</span><br><span class="line">        &#125;,</span><br><span class="line">        where_document=&#123;<span class="string">&quot;$contains&quot;</span>: <span class="string">&quot;架构&quot;</span>&#125;,</span><br><span class="line">        include=[<span class="string">&quot;documents&quot;</span>, <span class="string">&quot;metadatas&quot;</span>, <span class="string">&quot;distances&quot;</span>],  <span class="comment"># ids 始终自动返回</span></span><br><span class="line">    )</span><br><span class="line"></span><br><span class="line">    <span class="keyword">for</span> doc_id, doc, meta, dist <span class="keyword">in</span> <span class="built_in">zip</span>(</span><br><span class="line">        res[<span class="string">&quot;ids&quot;</span>][<span class="number">0</span>],</span><br><span class="line">        res[<span class="string">&quot;documents&quot;</span>][<span class="number">0</span>],</span><br><span class="line">        res[<span class="string">&quot;metadatas&quot;</span>][<span class="number">0</span>],</span><br><span class="line">        res[<span class="string">&quot;distances&quot;</span>][<span class="number">0</span>],</span><br><span class="line">    ):</span><br><span class="line">        sim = <span class="number">1.0</span> - dist  <span class="comment"># cosine 距离转换为余弦相似度</span></span><br><span class="line">        <span class="built_in">print</span>(<span class="string">f&quot;id=<span class="subst">&#123;doc_id&#125;</span> | sim=<span class="subst">&#123;sim:<span class="number">.4</span>f&#125;</span> | dist=<span class="subst">&#123;dist:<span class="number">.4</span>f&#125;</span> | meta=<span class="subst">&#123;meta&#125;</span> | doc=<span class="subst">&#123;doc&#125;</span>&quot;</span>)</span><br><span class="line"></span><br><span class="line">    <span class="comment"># 3. 纯标量查询与分页遍历（不触发向量索引计算）</span></span><br><span class="line">    rows = collection.<span class="title function_ invoke__">get</span>(</span><br><span class="line">        where=&#123;<span class="string">&quot;year&quot;</span>: &#123;<span class="string">&quot;$eq&quot;</span>: <span class="number">2025</span>&#125;&#125;,</span><br><span class="line">        limit=<span class="number">50</span>,</span><br><span class="line">        offset=<span class="number">0</span>,</span><br><span class="line">        include=[<span class="string">&quot;documents&quot;</span>, <span class="string">&quot;metadatas&quot;</span>],</span><br><span class="line">    )</span><br><span class="line">    <span class="built_in">print</span>(<span class="string">f&quot;2025 records: <span class="subst">&#123;<span class="built_in">len</span>(rows[<span class="string">&#x27;ids&#x27;</span>])&#125;</span>&quot;</span>)</span><br><span class="line"></span><br><span class="line">    <span class="comment"># 4. 仅更新文档或元数据（未传字段保持原样）</span></span><br><span class="line">    collection.<span class="title function_ invoke__">update</span>(</span><br><span class="line">        ids=[<span class="string">&quot;c3&quot;</span>],</span><br><span class="line">        metadatas=[&#123;<span class="string">&quot;topic&quot;</span>: <span class="string">&quot;vector_db&quot;</span>, <span class="string">&quot;year&quot;</span>: <span class="number">2025</span>, <span class="string">&quot;published&quot;</span>: <span class="literal">False</span>&#125;],</span><br><span class="line">    )</span><br><span class="line"></span><br><span class="line">    <span class="comment"># 5. 按 ID 或条件删除</span></span><br><span class="line">    collection.<span class="title function_ invoke__">delete</span>(ids=[<span class="string">&quot;c2&quot;</span>])</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">if</span> __name__ == <span class="string">&quot;__main__&quot;</span>:</span><br><span class="line">    create_collection_example()</span><br></pre></td></tr></table></figure>
+
+<h3 id="4-2-独立服务端与异步客户端（Web-生产部署）"><a href="#4-2-独立服务端与异步客户端（Web-生产部署）" class="headerlink" title="4.2 独立服务端与异步客户端（Web 生产部署）"></a>4.2 独立服务端与异步客户端（Web 生产部署）</h3><p>对于 FastAPI &#x2F; Gunicorn 等多进程服务，必须将 Chroma 作为独立进程运行，通过 HTTP 协议访问，彻底规避 SQLite 多进程文件锁冲突：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">chroma run <span class="attr">--path</span> /var/lib/chroma <span class="attr">--host</span> 0.0.0.0 <span class="attr">--port</span> 8000</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> asyncio</span><br><span class="line"><span class="keyword">import</span> chromadb</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">async</span> <span class="keyword">def</span> <span class="title function_">async_ping</span>() -&gt; <span class="literal">None</span>:</span><br><span class="line">    client = <span class="keyword">await</span> chromadb.<span class="title function_ invoke__">AsyncHttpClient</span>(</span><br><span class="line">        host=<span class="string">&quot;127.0.0.1&quot;</span>,</span><br><span class="line">        port=<span class="number">8000</span>,</span><br><span class="line">        tenant=<span class="string">&quot;default_tenant&quot;</span>,</span><br><span class="line">        database=<span class="string">&quot;default_database&quot;</span>,</span><br><span class="line">    )</span><br><span class="line">    <span class="comment"># 返回服务端纳秒级时间戳，适合用于健康检查</span></span><br><span class="line">    <span class="built_in">print</span>(<span class="string">&quot;heartbeat:&quot;</span>, <span class="keyword">await</span> client.<span class="title function_ invoke__">heartbeat</span>())</span><br><span class="line"></span><br><span class="line"></span><br><span class="line">asyncio.<span class="title function_ invoke__">run</span>(async_ping())</span><br></pre></td></tr></table></figure>
+
+<hr>
+<h2 id="五、HNSW-参数调优与容量规划"><a href="#五、HNSW-参数调优与容量规划" class="headerlink" title="五、HNSW 参数调优与容量规划"></a>五、HNSW 参数调优与容量规划</h2><table>
+<thead>
+<tr>
+<th align="left">参数（1.0+ <code>configuration.hnsw</code> &#x2F; 旧版 <code>metadata</code>）</th>
+<th align="left">典型默认值</th>
+<th align="left">调优作用与权衡</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong><code>space</code></strong> &#x2F; <code>hnsw:space</code></td>
+<td align="left"><code>l2</code></td>
+<td align="left"><strong>创建后不可修改</strong>；归一化语义 Embedding 推荐 <code>cosine</code></td>
+</tr>
+<tr>
+<td align="left"><strong><code>max_neighbors</code></strong> &#x2F; <code>hnsw:M</code></td>
+<td align="left"><code>16</code></td>
+<td align="left">每个节点最大双向边数；增大可提升高维 Recall，同时线性增加内存与图体积</td>
+</tr>
+<tr>
+<td align="left"><strong><code>ef_construction</code></strong> &#x2F; <code>hnsw:construction_ef</code></td>
+<td align="left"><code>100</code></td>
+<td align="left">构建期候选队列大小；越大索引质量越高，但写入吞吐越低</td>
+</tr>
+<tr>
+<td align="left"><strong><code>ef_search</code></strong> &#x2F; <code>hnsw:search_ef</code></td>
+<td align="left"><code>100</code></td>
+<td align="left">查询期搜索宽度；直接决定 Recall@K 与 P99 延迟（需 $\ge$ <code>n_results</code>）</td>
+</tr>
+<tr>
+<td align="left"><strong><code>sync_threshold</code></strong> &#x2F; <code>hnsw:sync_threshold</code></td>
+<td align="left"><code>1000</code></td>
+<td align="left">未建图增量缓冲达到该条数后刷盘同步到 HNSW 索引</td>
+</tr>
+</tbody></table>
+<p><strong>单机内存粗略估算</strong>：对于 $N$ 条维度为 $d$ 的 <code>float32</code> 向量与 <code>max_neighbors = M</code> 的 HNSW 图，仅向量本体与图邻接表的常驻内存下界约为：</p>
+<p>$$\text{Memory}_{\text{HNSW}} \approx N \times \big(4d + 8 \cdot 2M\big)$$</p>
+<p>例如 100 万条 1536 维 <code>float32</code> 向量（$M &#x3D; 16$），原始向量约 $6.14\text{ GB}$，加上图边、元数据映射与运行期缓冲，单机至少需规划 <strong>$10 \sim 12\text{ GB}$</strong> RAM。超过千万级向量时，应评估分布式 Chroma 或其他支持量化&#x2F;磁盘索引的向量数据库（如 Qdrant、Milvus）。</p>
+<hr>
+<h2 id="六、备份恢复与常见工程陷阱"><a href="#六、备份恢复与常见工程陷阱" class="headerlink" title="六、备份恢复与常见工程陷阱"></a>六、备份恢复与常见工程陷阱</h2><h3 id="6-1-一致性备份要点"><a href="#6-1-一致性备份要点" class="headerlink" title="6.1 一致性备份要点"></a>6.1 一致性备份要点</h3><p>单机 Chroma 的状态<strong>同时分布在 <code>chroma.sqlite3</code>（含 SQLite WAL 文件）和各 <code>&lt;uuid&gt;/</code> HNSW 目录</strong>中：</p>
+<ul>
+<li><strong>切忌在持续写入期间直接 <code>cp</code> 目录</strong>，否则 SQLite 记录数与 HNSW 磁盘索引状态可能错位，重启后导致索引损坏或数据丢失；</li>
+<li>安全做法是<strong>先停服务&#x2F;停写</strong>确保完成落盘同步，或依赖底层支持原子性的文件系统快照（如 ZFS &#x2F; EBS Snapshot）；</li>
+<li>在 RAG 系统中，始终将原始文档库或业务数据库视为唯一真值源（Source of Truth），确保向量库可随时按批重建。</li>
+</ul>
+<h3 id="6-2-高频工程陷阱（Pitfalls）"><a href="#6-2-高频工程陷阱（Pitfalls）" class="headerlink" title="6.2 高频工程陷阱（Pitfalls）"></a>6.2 高频工程陷阱（Pitfalls）</h3><div class="note warning flat"><ol>
+<li><strong>误把 <code>distances</code> 当成相似度分数</strong>：<code>cosine</code> 距离为 <code>0.15</code> 代表相似度高达 <code>0.85</code>；若误按 <code>dist &gt; 0.7</code> 做相关性阈值过滤，会把全部高质量召回结果丢弃。</li>
+<li><strong>多 Worker 进程共享同一个 <code>PersistentClient</code> 目录</strong>：如 <code>uvicorn --workers 4</code> 直接各自打开 <code>./chroma_data</code>，会立即触发 <strong><code>database is locked</code></strong> 异常甚至损坏 HNSW segment 文件。多进程架构务必改用 <code>chroma run</code> + <code>HttpClient</code> &#x2F; <code>AsyncHttpClient</code>。</li>
+<li><strong>未显式传 <code>embeddings</code> 也未指定 <code>embedding_function</code></strong>：会静默尝试联网下载默认 <code>all-MiniLM-L6-v2</code>（约 80 MB），在离线&#x2F;受限网络容器内会启动失败，且极易在后续切换 1024&#x2F;1536 维模型时触发维度不匹配错误。</li>
+<li><strong>多条件 <code>where</code> 省略 <code>$and</code></strong>：如 <code>where={&quot;topic&quot;: &quot;vector_db&quot;, &quot;year&quot;: 2025}</code> 会抛出参数校验错误，必须包裹为 <code>where={&quot;$and&quot;: [{&quot;topic&quot;: &quot;vector_db&quot;}, {&quot;year&quot;: 2025}]}</code>。</li>
+<li><strong>在 <code>metadatas</code> 中写入列表或嵌套字典</strong>：Chroma 标量元数据仅接受扁平的基础类型（<code>str</code>、<code>int</code>、<code>float</code>、<code>bool</code>），嵌套 JSON 应提前拆平或序列化为字符串。</li>
+<li><strong>试图原地修改已创建集合的 <code>space</code></strong>：距离度量决定了 HNSW 建图的底层几何拓扑，一旦创建不可变更；更换度量必须新建集合并重新写入。</li>
+<li><strong>高频删除导致 Tombstone 膨胀</strong>：HNSWlib 对删除记录主要做标记而非立即释放图节点空间，高频删改场景长期运行会出现检索变慢与磁盘&#x2F;内存碎片增长，需要定期重建集合或评估针对更新优化的方案。</li>
+</ol>
+</div>
+
+<hr>
+<h2 id="七、总结"><a href="#七、总结" class="headerlink" title="七、总结"></a>七、总结</h2><p>Chroma 的核心竞争力在于<strong>以极低的工程门槛覆盖 AI 应用的完整检索闭环</strong>：本地开发期用 <code>PersistentClient</code> 即可快速验证语义检索与过滤逻辑，进入多进程 Web 生产环境后切换至独立 <code>chroma run</code> + <code>HttpClient</code> &#x2F; <code>AsyncHttpClient</code>，并严格遵循<strong>显式向量化与绑定模型、正确换算 Distance 与 Similarity、规范扁平元数据与 <code>$and</code> 过滤、原子停写备份</strong>这几条工程红线。当数据规模或混合检索复杂度超越单机边界时，再结合分布式 Chroma、Qdrant 或 Milvus 做平滑演进。</p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg">TeaTang</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg/8a0da1e46979/">https://blog.tbf1211.xx.kg/8a0da1e46979/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://blog.tbf1211.xx.kg" target="_blank">1024 维度</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/AI/">AI</a><a class="post-meta__tags" href="/tags/%E5%90%91%E9%87%8F/">向量</a><a class="post-meta__tags" href="/tags/2026/">2026</a><a class="post-meta__tags" href="/tags/RAG/">RAG</a></div><div class="post-share"><div class="social-share" data-image="/img/cover/default_cover-09.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/6024443bfc50/" title="向量数据库与 RAG 检索架构详解：Dense、Sparse 与 Hybrid 三种检索模式"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-12.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">向量数据库与 RAG 检索架构详解：Dense、Sparse 与 Hybrid 三种检索模式</div></div><div class="info-2"><div class="info-item-1"> 在现代向量数据库与 RAG（Retrieval-Augmented Generation，检索增强生成） 架构中，召回阶段通常围绕三种检索模式展开：Dense（稠密检索）、Sparse（稀疏检索） 与 Hybrid（混合检索）。前两者分别基于“语义空间几何近邻”和“词项权重精确匹配”对文档相关性建模，而 Hybrid 则通过并行召回与分数融合算法将二者结合，是当前生产级 RAG 系统的默认首选范式。  核心洞察：单一检索模式存在结构性盲区——Dense 擅长理解语义等价但易漏掉精确专有名词，Sparse 擅长精确字面匹配但无法跨越同义表达鸿沟。Hybrid 检索不是简单的“双倍算力堆叠”，而是利用两类正交特征空间显著提升召回率（Recall@K）的下界稳定性。    一、关键概念定义 Dense Vector（稠密向量）：由双塔神经网络（Bi-Encoder）将文本映射至固定低维连续空间 $\mathbb{R}^d$（常见 $d \in [384, 4096]$）的浮点数向量，绝大多数分量非零，编码的是句子的整体上下文语义。 Sparse Vector（稀疏向量）：维度等于词表...</div></div></div></a><a class="pagination-related" href="/a63b1d71e462/" title="Kubernetes（K8s）详解：核心架构、调谐循环、编排机制与生产实践"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-15.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">Kubernetes（K8s）详解：核心架构、调谐循环、编排机制与生产实践</div></div><div class="info-2"><div class="info-item-1"> Kubernetes（简称 K8s） 是一个开源的容器编排与云原生操作系统，最初源于 Google 的内部系统 Borg，现由 CNCF（云原生计算基金会）托管。它负责自动化容器化应用的部署、调度、弹性伸缩、服务发现、自愈恢复与滚动升级，将分散的底层计算、网络与存储资源抽象为一个统一的声明式集群资源池。  核心思想：声明式 API（Declarative API）+ 调谐控制循环（Reconciliation Loop）。用户只需描述系统的期望状态（Desired State），而无需编写“先停 A、再启 B”的命令式脚本；K8s 内部的各个控制器持续观测实际状态（Actual State），并不断采取动作将实际状态收敛至期望状态。    一、关键概念定义 Cluster（集群）：由至少一个控制平面（Control Plane）和若干工作节点（Worker Nodes）组成的计算资源集合。 Pod（容器组）：Kubernetes 中最小的可调度与部署单元。一个 Pod 封装一个或多个紧密耦合的容器（主容器与 Sidecar 容器），它们共享同一个 Network Namespa...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/604e1182e2c0/" title="Milvus 使用详解：云原生架构、Schema 设计、索引调优与混合检索实践"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-05.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-07-15</div><div class="info-item-2">Milvus 使用详解：云原生架构、Schema 设计、索引调优与混合检索实践</div></div><div class="info-2"><div class="info-item-1"> Milvus 是一款开源的云原生分布式向量数据库，专为海量非结构化数据的嵌入（Embedding）存储与高并发近似最近邻（ANN）检索而设计。它采用**存算分离、读写解耦、日志即数据（Log as Data）**的分布式架构，支持从本地嵌入式开发（Milvus Lite）、单机部署（Standalone）到 Kubernetes 弹性集群（Distributed）的无缝平滑演进。  核心定位：与嵌入关系型数据库的 pgvector 不同，Milvus 原生面向千万至十亿级向量、高并发低延迟 QPS、多租户隔离、GPU 加速索引以及稠密&#x2F;稀疏&#x2F;全文混合检索场景。其代价是需要维护独立的检索服务与元数据&#x2F;对象存储依赖。    一、关键概念定义 Collection（集合）：逻辑上等价于关系型数据库中的“表（Table）”，定义了统一的 Schema、主键与字段类型，是数据写入、索引构建与加载（Load）检索的基本单位。 Entity（实体）：集合中的一条记录，等价于“行（Row）”，包含主键、一个或多个向量字段以及标量属性字段。 Partition（分区...</div></div></div></a><a class="pagination-related" href="/7b3f534c983d/" title="pgvector 使用详解：数据类型、距离算子、HNSW&#x2F;IVFFlat 索引与生产调优"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-03.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-07-13</div><div class="info-item-2">pgvector 使用详解：数据类型、距离算子、HNSW&#x2F;IVFFlat 索引与生产调优</div></div><div class="info-2"><div class="info-item-1"> pgvector 是 PostgreSQL 的开源向量相似性检索扩展。它为 PostgreSQL 原生引入了向量数据类型（vector、halfvec、sparsevec 以及对 bit 类型的距离索引支持）、多种距离操作符以及 HNSW 与 IVFFlat 近似最近邻（ANN）索引，使业务能够在不引入独立向量数据库的前提下，直接获得事务一致性（ACID）、MVCC 并发控制、复杂 SQL 关联过滤与混合检索能力。  核心定位：pgvector 的最大优势不是极限十亿级吞吐，而是与关系型数据同库存储、强一致事务更新与零数据同步延迟。对于百万至千万级向量规模且伴随大量元数据过滤、权限控制或全文检索的业务（尤其是企业级 RAG），它往往是架构最简、运维成本最低的优选方案。    一、关键概念定义 精确最近邻（ENN，Exact Nearest Neighbor）：无索引时对全表向量执行顺序扫描（Seq Scan）并逐条计算精确距离，召回率为 100%，但时间复杂度为 $O(N \cdot d)$。 近似最近邻（ANN，Approximate Nearest Neighbor）：通过...</div></div></div></a><a class="pagination-related" href="/6024443bfc50/" title="向量数据库与 RAG 检索架构详解：Dense、Sparse 与 Hybrid 三种检索模式"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-12.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-07-21</div><div class="info-item-2">向量数据库与 RAG 检索架构详解：Dense、Sparse 与 Hybrid 三种检索模式</div></div><div class="info-2"><div class="info-item-1"> 在现代向量数据库与 RAG（Retrieval-Augmented Generation，检索增强生成） 架构中，召回阶段通常围绕三种检索模式展开：Dense（稠密检索）、Sparse（稀疏检索） 与 Hybrid（混合检索）。前两者分别基于“语义空间几何近邻”和“词项权重精确匹配”对文档相关性建模，而 Hybrid 则通过并行召回与分数融合算法将二者结合，是当前生产级 RAG 系统的默认首选范式。  核心洞察：单一检索模式存在结构性盲区——Dense 擅长理解语义等价但易漏掉精确专有名词，Sparse 擅长精确字面匹配但无法跨越同义表达鸿沟。Hybrid 检索不是简单的“双倍算力堆叠”，而是利用两类正交特征空间显著提升召回率（Recall@K）的下界稳定性。    一、关键概念定义 Dense Vector（稠密向量）：由双塔神经网络（Bi-Encoder）将文本映射至固定低维连续空间 $\mathbb{R}^d$（常见 $d \in [384, 4096]$）的浮点数向量，绝大多数分量非零，编码的是句子的整体上下文语义。 Sparse Vector（稀疏向量）：维度等于词表...</div></div></div></a><a class="pagination-related" href="/2bb96106e182/" title="HNSW (Hierarchical Navigable Small Worlds) 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-09.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-05-30</div><div class="info-item-2">HNSW (Hierarchical Navigable Small Worlds) 详解</div></div><div class="info-2"><div class="info-item-1"> Hierarchical Navigable Small Worlds (HNSW) 是一种高效的近似最近邻 (Approximate Nearest Neighbor, ANN) 搜索算法。它通过构建一个多层图结构来在多维空间中快速查找与查询点最相似的数据点。HNSW 结合了分层结构（hierarchical）和跳表（skip-list）的思想，旨在克服高维空间中精确最近邻搜索的“维数灾难”问题，同时保持较高的搜索精度和查询速度。  核心思想：将高维向量空间中的搜索问题转化为在多层图结构上的路径导航问题，通过“粗粒度”的顶层快速定位到大致区域，再通过“细粒度”的底层精确搜索局部最近邻。   一、为什么需要 HNSW？ANN 算法的背景在向量数据库中，核心任务是在一个包含数百万甚至数十亿高维向量的数据集中，找到与给定查询向量最相似的 $K$ 个向量（即 K-Nearest Neighbors, K-NN）。 传统的精确 K-NN 搜索方法，如通过计算查询向量与所有存储向量的欧氏距离或余弦相似度进行全量扫描，其时间复杂度为 $O(N \cdot D)$，其中 $N$ 是向量总数，...</div></div></div></a><a class="pagination-related" href="/bb005551b3ce/" title="Cross-Encoder 模型详解：架构原理、注意力交互、损失函数与工程实践"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-16.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-07-11</div><div class="info-item-2">Cross-Encoder 模型详解：架构原理、注意力交互、损失函数与工程实践</div></div><div class="info-2"><div class="info-item-1"> Cross-Encoder（交叉编码器） 是一种将成对输入文本（如查询 $Q$ 与文档 $D$，或前提与假设）拼接为单一序列送入 Transformer 编码器的神经网络架构。它允许两个文本中的每一个 Token 在编码器的所有网络层中通过全自注意力机制（Full Self-Attention）直接进行细粒度交互，最终输出衡量二者相关性、匹配度或语义关系的标量得分（或分类 Logits）。在现代信息检索与 RAG 系统中，Cross-Encoder 是第二阶段**重排序（Reranking）**的核心模型。  核心权衡：Bi-Encoder（双编码器） 通过“各自独立编码 + 向量内积”换取了毫秒级百万规模召回能力，但受限于单向量的信息瓶颈；Cross-Encoder 放弃了文档离线预编码能力，换取了查询与文档之间无瓶颈的全层词级交互，从而在精度上实现压倒性优势。    一、关键概念定义 信息瓶颈（Information Bottleneck）：Bi-Encoder 必须将长度、主题各异的整篇文档提前压缩进一个固定维度 $d$ 的稠密向量（且压缩时不知道未来的查询是什么），不可...</div></div></div></a><a class="pagination-related" href="/50e275049e5c/" title="Hybrid RAG 详解：多路召回融合、RRF 算法、重排序与工程架构"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-32.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-07-09</div><div class="info-item-2">Hybrid RAG 详解：多路召回融合、RRF 算法、重排序与工程架构</div></div><div class="info-2"><div class="info-item-1"> Hybrid RAG（混合检索增强生成） 是一种结合稀疏关键词检索（Sparse Retrieval，如 BM25）、稠密语义向量检索（Dense Retrieval）以及可选的结构化&#x2F;图谱检索的多路召回架构。它通过分数融合（Fusion）将异构检索器的候选结果统一排序，并通常引入 Cross-Encoder 重排序（Reranking）精排后送入大语言模型（LLM），从而同时兼顾精确字面匹配与深层语义理解。  核心思想：没有任何单一检索器能在所有查询类型上同时达到最优。稀疏检索负责“锁死精确符号”（专有名词、错误码、型号、条款编号），稠密检索负责“跨越表述鸿沟”（同义改写、模糊意图、跨语言语义），融合与重排负责“消除尺度差异并完成细粒度相关性仲裁”。    一、关键概念定义 稀疏检索（Sparse Retrieval）：将文本表示为高维、绝大多数元素为零的词袋&#x2F;词项权重向量（如 TF-IDF、Okapi BM25），依赖倒排索引（Inverted Index）实现精确词项匹配。 稠密检索（Dense Retrieval）：通过神经网络编码器（Embeddi...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">TeaTang</div><div class="author-info-description"></div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">732</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">272</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">105</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/teatang"><i class="fab fa-github"></i><span>GitHub主页</span></a><div class="card-info-social-icons"><a class="social-icon" href="mailto:tea.tang1211@gmail.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">网站更多功能即将上线，敬请期待！</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E5%85%B3%E9%94%AE%E6%A6%82%E5%BF%B5%E5%AE%9A%E4%B9%89"><span class="toc-text">一、关键概念定义</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E5%AD%98%E5%82%A8%E6%9E%B6%E6%9E%84%E4%B8%8E%E9%83%A8%E7%BD%B2%E6%A8%A1%E5%BC%8F"><span class="toc-text">二、存储架构与部署模式</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E5%8D%95%E6%9C%BA%E5%B5%8C%E5%85%A5%E5%BC%8F%E6%9E%B6%E6%9E%84%EF%BC%88SQLite-HNSWlib%EF%BC%89"><span class="toc-text">2.1 单机嵌入式架构（SQLite + HNSWlib）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-%E5%88%86%E5%B8%83%E5%BC%8F%E4%BA%91%E5%8E%9F%E7%94%9F%E6%9E%B6%E6%9E%84%EF%BC%88Chroma-1-0-Rust-%E5%86%85%E6%A0%B8%EF%BC%89"><span class="toc-text">2.2 分布式云原生架构（Chroma 1.0+ Rust 内核）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-3-%E5%9B%9B%E7%A7%8D%E8%BF%90%E8%A1%8C%E6%A8%A1%E5%BC%8F%E9%80%89%E5%9E%8B"><span class="toc-text">2.3 四种运行模式选型</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E8%B7%9D%E7%A6%BB%E5%BA%A6%E9%87%8F%E4%B8%8E%E8%BF%87%E6%BB%A4%E6%9C%BA%E5%88%B6"><span class="toc-text">三、距离度量与过滤机制</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-%E4%B8%89%E7%A7%8D%E8%B7%9D%E7%A6%BB%E5%87%BD%E6%95%B0%E4%B8%8E%E6%8D%A2%E7%AE%97%E5%85%AC%E5%BC%8F"><span class="toc-text">3.1 三种距离函数与换算公式</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-%E6%9F%A5%E8%AF%A2%E8%BF%87%E6%BB%A4%E8%A1%A8%E8%BE%BE%E5%BC%8F"><span class="toc-text">3.2 查询过滤表达式</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81Python-%E7%BC%96%E7%A8%8B%E5%AE%9E%E8%B7%B5%EF%BC%88chromadb%EF%BC%89"><span class="toc-text">四、Python 编程实践（chromadb）</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-%E7%94%9F%E4%BA%A7%E6%8E%A8%E8%8D%90%E5%86%99%E6%B3%95%EF%BC%9A%E6%98%BE%E5%BC%8F%E4%BC%A0%E5%85%A5-embeddings"><span class="toc-text">4.1 生产推荐写法：显式传入 embeddings</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-%E7%8B%AC%E7%AB%8B%E6%9C%8D%E5%8A%A1%E7%AB%AF%E4%B8%8E%E5%BC%82%E6%AD%A5%E5%AE%A2%E6%88%B7%E7%AB%AF%EF%BC%88Web-%E7%94%9F%E4%BA%A7%E9%83%A8%E7%BD%B2%EF%BC%89"><span class="toc-text">4.2 独立服务端与异步客户端（Web 生产部署）</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81HNSW-%E5%8F%82%E6%95%B0%E8%B0%83%E4%BC%98%E4%B8%8E%E5%AE%B9%E9%87%8F%E8%A7%84%E5%88%92"><span class="toc-text">五、HNSW 参数调优与容量规划</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%A4%87%E4%BB%BD%E6%81%A2%E5%A4%8D%E4%B8%8E%E5%B8%B8%E8%A7%81%E5%B7%A5%E7%A8%8B%E9%99%B7%E9%98%B1"><span class="toc-text">六、备份恢复与常见工程陷阱</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-%E4%B8%80%E8%87%B4%E6%80%A7%E5%A4%87%E4%BB%BD%E8%A6%81%E7%82%B9"><span class="toc-text">6.1 一致性备份要点</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-%E9%AB%98%E9%A2%91%E5%B7%A5%E7%A8%8B%E9%99%B7%E9%98%B1%EF%BC%88Pitfalls%EF%BC%89"><span class="toc-text">6.2 高频工程陷阱（Pitfalls）</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">七、总结</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-25.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"/></a><div class="content"><a class="title" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景">黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景</a><time datetime="2026-11-19T22:24:00.000Z" title="发表于 2026-11-20 06:24:00">2026-11-20</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-24.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Rust GPUI 架构解析与高性能原生 GUI 研发指南"/></a><div class="content"><a class="title" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南">Rust GPUI 架构解析与高性能原生 GUI 研发指南</a><time datetime="2026-10-27T22:24:00.000Z" title="发表于 2026-10-28 06:24:00">2026-10-28</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-32.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"/></a><div class="content"><a class="title" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入">Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入</a><time datetime="2026-10-25T22:24:00.000Z" title="发表于 2026-10-26 06:24:00">2026-10-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-23.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark SQL 核心原理解析与实战操作指南"/></a><div class="content"><a class="title" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南">Apache Spark SQL 核心原理解析与实战操作指南</a><time datetime="2026-10-23T22:24:00.000Z" title="发表于 2026-10-24 06:24:00">2026-10-24</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-02.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark (Scala) 核心接口与算子深度解析"/></a><div class="content"><a class="title" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析">Apache Spark (Scala) 核心接口与算子深度解析</a><time datetime="2026-10-21T22:24:00.000Z" title="发表于 2026-10-22 06:24:00">2026-10-22</time></div></div></div></div></div></div></main><footer id="footer" style="background-image: url(/img/cover/default_cover-09.jpg);"><div class="footer-flex"><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">我的轨迹</div><div class="footer-flex-content"><a href="/archives/2023/" target="_blank" title="🆕 2023">🆕 2023</a><a href="/archives/2024/" target="_blank" title="🆒 2024">🆒 2024</a><a href="/archives/2025/" target="_blank" title="👨‍👩‍👦 2025">👨‍👩‍👦 2025</a><a href="/archives/2026/" target="_blank" title="🆙 2026">🆙 2026</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">维度</div><div class="footer-flex-content"><a href="/categories/" target="_blank" title="📁 分类">📁 分类</a><a href="/tags/" target="_blank" title="🔖 标签">🔖 标签</a><a href="/categories/" target="_blank" title="📽️ 时间线">📽️ 时间线</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">其他</div><div class="footer-flex-content"><a href="/shuoshuo" target="_blank" title="💬 说说">💬 说说</a></div></div></div></div><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2023 - 2026 By TeaTang</span><span class="framework-info"><span class="footer-separator">|</span><span>框架 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://hexo.io">Hexo</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.7.3"></script><script src="/js/main.js?v=5.7.3"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload@19.1.3/dist/lazyload.iife.min.js"></script><div class="js-pjax"><script>(() => {
+  const changeScriptToMath = article => {
+    article.querySelectorAll('script[type^="math/tex"]').forEach(el => {
+      const display = /mode=display/.test(el.type)
+      const node = document.createElement(display ? 'div' : 'span')
+      node.textContent = display
+        ? `$$${el.textContent}$$`
+        : `$${el.textContent}$`
+      el.parentNode.replaceChild(node, el)
+    })
+  }
+
+  const loadMathjax = () => {
+    const article = document.getElementById('article-container')
+    if (!article || article.querySelector('.hbe-container')) return
+    changeScriptToMath(article)
+
+    if (!window.MathJax) {
+      window.MathJax = {
+        loader: {
+          load: [
+            // Four font extension packages (optional)
+            //- '[tex]/bbm',
+            //- '[tex]/bboldx',
+            //- '[tex]/dsfont',
+            '[tex]/mhchem',
+            'ui/lazy'
+          ],
+          paths: {
+            'mathjax-newcm': '[mathjax]/../@mathjax/mathjax-newcm-font',
+
+            //- // Four font extension packages (optional)
+            //- 'mathjax-bbm-extension': '[mathjax]/../@mathjax/mathjax-bbm-font-extension',
+            //- 'mathjax-bboldx-extension': '[mathjax]/../@mathjax/mathjax-bboldx-font-extension',
+            //- 'mathjax-dsfont-extension': '[mathjax]/../@mathjax/mathjax-dsfont-font-extension',
+            'mathjax-mhchem-extension': '[mathjax]/../@mathjax/mathjax-mhchem-font-extension'
+          }
+        },
+        output: {
+          font: 'mathjax-newcm',
+        },
+        tex: {
+          inlineMath: [['$', '$'], ['\\(', '\\)']],
+          tags: 'none',
+          packages: {
+            '[+]': [
+              'mhchem'
+            ]
+          }
+        },
+        chtml: {
+          scale: 1.1
+        },
+        options: {
+          lazyMargin: '200px',
+          enableMenu: true,
+          menuOptions: {
+            settings: {
+              enrich: false  // Turn off Braille and voice narration text automatic generation
+            }
+          },
+        }
+      }
+
+      const script = document.createElement('script')
+      script.src = 'https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-mml-chtml.min.js'
+      script.id = 'MathJax-script'
+      script.async = true
+      document.head.appendChild(script)
+    } else {
+      MathJax.typesetClear()
+      MathJax.typesetPromise([ article ])
+    }
+  }
+
+  btf.addGlobalFn('encrypt', loadMathjax, 'mathjax')
+  if (window.pjax) loadMathjax()
+  else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadMathjax)
+  else loadMathjax()
+})()</script><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}<\/body><\/html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (false) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@12.4.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (theme in value) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const destroyChart = canvas => {
+    const chart = canvas && window.Chart && Chart.getChart(canvas)
+    if (chart) chart.destroy()
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, destroy its chart and remove it to avoid rendering duplicates
+      if (existingCanvas) {
+        destroyChart(existingCanvas)
+        existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Destroy all charts before navigating away to avoid leaks
+  btf.addGlobalFn('pjaxSendOnce', () => {
+    document.querySelectorAll('.chartjs-wrap canvas').forEach(destroyChart)
+  }, 'chartjs')
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/btf.js"></script><script data-pjax src="/self/wordcloud.js"></script><canvas class="fireworks" mobile="false"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/fireworks.min.js"></script><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-ribbon.min.js" size="40" alpha="0.4" zIndex="1000" mobile="false" data-click="ture"></script><script id="canvas_nest" defer="defer" color="0,200,200" opacity="0.7" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js" defer="defer"></script><script>document.addEventListener('DOMContentLoaded', () => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([data-fancybox])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: false,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => {
+      try {
+        fn()
+      } catch (err) {
+        console.debug('Pjax callback failed:', err)
+      }
+    })
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      if (!item.parentNode) return
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || ''
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    const responseURL = e.request && e.request.responseURL
+    if (e.request && e.request.status === 404) {
+      true
+        ? pjax.loadUrl('/404.html')
+        : responseURL && (window.location.href = responseURL)
+    } else if (responseURL) {
+      window.location.href = responseURL
+    }
+  })
+})</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章" type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.7.3"></script></div></div></body></html>
