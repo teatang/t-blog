@@ -1,0 +1,1037 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>B-Link Tree 详解：结构不变量、并发协议与工业级实现 | 1024 维度</title><meta name="author" content="TeaTang"><meta name="copyright" content="TeaTang"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="B-Link Tree（B-Link 树） 是由 Philip L. Lehman 与 S. Bing Yao 于 1981 年提出的高并发 $B^+$-Tree 变体（ACM TODS, Efficient Locking for Concurrent Operations on B-Trees）。它通过在树中每一层的每个节点上增加 High Key（高键） 与 Right-Link Poin">
+<meta property="og:type" content="article">
+<meta property="og:title" content="B-Link Tree 详解：结构不变量、并发协议与工业级实现">
+<meta property="og:url" content="https://blog.tbf1211.xx.kg/72095de6bac2/index.html">
+<meta property="og:site_name" content="1024 维度">
+<meta property="og:description" content="B-Link Tree（B-Link 树） 是由 Philip L. Lehman 与 S. Bing Yao 于 1981 年提出的高并发 $B^+$-Tree 变体（ACM TODS, Efficient Locking for Concurrent Operations on B-Trees）。它通过在树中每一层的每个节点上增加 High Key（高键） 与 Right-Link Poin">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-09.jpg">
+<meta property="article:published_time" content="2025-04-21T22:24:00.000Z">
+<meta property="article:modified_time" content="2026-12-26T07:52:29.149Z">
+<meta property="article:author" content="TeaTang">
+<meta property="article:tag" content="算法">
+<meta property="article:tag" content="数据结构">
+<meta property="article:tag" content="2025">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-09.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "B-Link Tree 详解：结构不变量、并发协议与工业级实现",
+  "url": "https://blog.tbf1211.xx.kg/72095de6bac2/",
+  "image": "https://blog.tbf1211.xx.kg/img/cover/default_cover-09.jpg",
+  "datePublished": "2025-04-21T22:24:00.000Z",
+  "dateModified": "2026-12-26T07:52:29.149Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "TeaTang",
+      "url": "https://blog.tbf1211.xx.kg"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon-1.ico"><link rel="canonical" href="https://blog.tbf1211.xx.kg/72095de6bac2/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//fonts.googleapis.com" crossorigin=""/><meta name="google-site-verification" content="NdIUXAOVyGnnBhcrip0ksCawbdAzT0hlBZDE9u4jx6k"/><meta name="msvalidate.01" content="567E47D75E8DCF1282B9623AD914701E"/><meta name="baidu-site-verification" content="code-pE5rnuxcfD"/><link rel="stylesheet" href="/css/index.css?v=5.7.3"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const hour = new Date().getHours()
+          const start = 6
+          const end = 7
+          const isNight =
+            start < end
+                ? hour < start || hour >= end
+                : hour >= start || hour < end
+          if (theme === undefined) isNight ? activateDarkMode() : activateLightMode()
+          else theme === 'light' ? activateLightMode() : activateDarkMode()
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Titillium+Web&amp;display=swap" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":false,"top_n_per_article":1,"unescape":false,"pagination":{"enable":true,"hitsPerPage":8},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":400,"highlightFullpage":true,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: true,
+    post: true
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: {"limitCount":150,"languages":{"author":"作者: TeaTang","link":"链接: ","source":"来源: 1024 维度","info":"著作权归作者所有。商业转载请联系作者获得授权，非商业转载请注明出处。"}},
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.1/dist/infinitegrid.min.js',
+    buttonText: '加载更多',
+    errorText: '画廊加载失败'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: true,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'B-Link Tree 详解：结构不变量、并发协议与工业级实现',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="preconnect" href="https://jsd.012700.xyz"><link href="/self/btf.css" rel="stylesheet"><meta name="generator" content="Hexo 7.3.0"><link rel="alternate" href="/atom.xml" title="1024 维度" type="application/atom+xml">
+</head><body><script>window.__TAG_DATA__={"2023":197,"2024":195,"2025":234,"2026":106,"VLESS":3,"OpenCV":1,"疫苗":3,"心理学":2,"TypeScript":12,"Cron":2,"PHP":8,"Godot":3,"Less":1,"Vercel":4,"AWS":1,"CI/CD":20,"MySQL":4,"游戏技术":1,"Hyper-V":2,"桌面开发":3,"WebGL":4,"RPC":2,"RAID":2,"Server":5,"网络安全":24,"Docker":11,"几何":2,"日志":1,"加密算法":12,"Trojan":1,"音乐":11,"哈希算法":3,"函数式编程":5,"去中心化":13,"代码生成":7,"算法":9,"依赖注入":1,"Redis":4,"开源协议":1,"嵌入式系统":32,"Golang":83,"简谱":3,"Git":11,"goroutine":16,"Netlify":1,"Stylus":1,"英语学习":18,"循环依赖":2,"名著":6,"Promise":6,"Pandas":1,"Lint":4,"Electron":1,"协程":1,"数据结构":18,"电子元件":6,"HTTP":7,"Web影音":5,"信息技术":2,"BaaS":1,"编程范式":14,"反盗版":1,"对称加密":3,"Prometheus":4,"传统医学":2,"FRP":1,"身份认证":4,"AI":53,"KCP":1,"Solr":3,"Shell":5,"编码规范":32,"Python":45,"ESP-IDF":2,"WebAssembly":1,"CSS":9,"API":3,"Arduino":3,"计算机网络":130,"装饰器":1,"网络协议":41,"CMI":1,"XML":1,"macOS":20,"分布式":1,"项目构建":31,"重放攻击":1,"Vue":11,"世纪难题":1,"ETH":4,"SOCKS5":1,"Msfvenom":1,"非对称加密":1,"WebSocket":2,"SQL":1,"负载均衡":2,"哈希表":3,"中间件":10,"Requests":1,"电影":3,"爬虫":2,"P2P":1,"log":1,"Serverless":14,"编程技巧":7,"JVM":2,"Web技术":17,"TLS":5,"DNS":1,"Ubuntu":1,"程序设计":107,"STUN":1,"ORM":6,"提示词":1,"开发框架":1,"gRPC":1,"DHCP":1,"Scala":5,"Vite":2,"Three.js":2,"UDP":3,"TailwindCSS":1,"开发工具":37,"移动开发":5,"医学知识":24,"Gin":1,"大数据":1,"数据监控":5,"AS4837/AS9929":1,"符号语法":4,"VMess":1,"元编程":3,"Markdown":4,"Beautiful Soup":1,"Sass":1,"JavaScript":49,"TCP":2,"硬件编程":32,"AEAD":1,"比特币":1,"向量":14,"Rust":25,"Metasploit":3,"RAG":6,"测试":8,"图像处理":1,"儿童教育":7,"性能优化":2,"Kubernetes":1,"Monorepo":2,"逆向工程":2,"TresJS":1,"HLS":3,"设计模式":2,"代理协议":15,"TanStackQuery":1,"PostCSS":1,"Java":40,"云服务":18,"Pydantic":1,"随机数":2,"编程规范":2,"匹配模式":1,"Next.js":3,"编码解码":2,"Hysteria2":2,"构图":2,"Grafana":3,"防火墙":3,"PostgreSQL":4,"NumPy":2,"编程语法":24,"闭包":4,"异步编程":7,"包管理":8,"产后知识":12,"NAT":1,"OAuth2.0":1,"科学计算":1,"限流算法":1,"内存泄漏":4,"命令行":15,"React":8,"REALITY":1,"指针":1,"数据处理":2,"网络爬虫":2,"LangChain":9,"Cloudflare":3,"lxml":1,"TUIC":1,"消息队列":1,"Web":7,"原型链":1,"Unicode":2,"ANN":5,"Gateway":1,"Flutter":1,"学习技巧":5,"TCP/IP":1,"Axios":1,"区块链":13,"文件系统":4,"游戏开发":5,"模板引擎":2,"GDScript":3,"浏览器扩展":1,"认证":1,"Nginx":2,"帧率":1,"Pinia":2,"容器技术":5,"艺术":11,"进程管理":3,"WebDAV":1,"GUI":1,"数据校验":3,"硬件相关":7,"JDBC":3,"泛型":5,"HTML":7,"NoSQL":1,"Node.js":10,"cache":2,"LLM":33,"乐理":11,"Web3.0":13,"Ai":1,"RTSP":1,"身份验证":1,"NIO":3,"计算机视觉":8,"Shadowsocks":1,"微服务":3,"渗透测试":5,"Makefile":3,"WSL2":1,"数学":4,"网络设备":3,"UUID":2,"Telegram":1,"拥塞控制算法":1,"分布式系统":12,"NAS":6,"单词记忆":18,"ESP32单片机":10,"并发编程":14,"WebView":1,"网络技术":38,"PayFi":2,"Windows":9,"Loki":2,"GC":5,"跨域":1,"数据库":6,"Lean":1,"Linux":26,"硬件协议":6,"网络编程":1,"XPath":1,"C/C++":2,"GitHub":3,"HTTPS":2,"源码分析":1,"HTMX":1,"SQLite":2,"语言版本":6,"前端技术":95,"现代医学":5,"CN2":1,"Spring":2,"代码质量":4,"Prompt":1,"虚拟机":3};</script><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">738</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">274</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg fixed" id="page-header" style="background-image: url(/img/cover/default_cover-09.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">1024 维度</span></a><a class="nav-page-title" href="/"><span class="site-name">B-Link Tree 详解：结构不变量、并发协议与工业级实现</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">B-Link Tree 详解：结构不变量、并发协议与工业级实现</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2025-04-21T22:24:00.000Z" title="发表于 2025-04-22 06:24:00">2025-04-22</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E6%95%B0%E6%8D%AE%E7%BB%93%E6%9E%84/">数据结构</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">5135</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>22 分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p><strong>B-Link Tree（B-Link 树）</strong> 是由 Philip L. Lehman 与 S. Bing Yao 于 1981 年提出的高并发 $B^+$-Tree 变体（ACM TODS, <em>Efficient Locking for Concurrent Operations on B-Trees</em>）。它通过在树中<strong>每一层</strong>的每个节点上增加 <strong>High Key（高键）</strong> 与 <strong>Right-Link Pointer（右兄弟指针）</strong>，将节点分裂的中间态（Half-Split）合法化，从而彻底消除传统并发 $B^+$-Tree 的<strong>锁耦合（Lock Coupling &#x2F; Latch Crabbing）</strong>，使读操作在任意时刻最多仅持有 <strong>1 个节点 Latch</strong>。</p>
+</blockquote>
+<div class="note info flat"><p>核心设计哲学：用“<strong>结构上的瞬态松弛</strong>”换取“<strong>并发上的极简锁协议</strong>”。父节点指针允许短暂滞后于子节点的分裂；任何撞上陈旧下行指针的并发线程，只需依据 <code>high_key</code> 判断越界并沿 <code>right_link</code> 执行 <strong>Move-Right</strong> 即可无阻塞自愈。</p>
+</div>
+
+<hr>
+<h2 id="一、关键概念定义"><a href="#一、关键概念定义" class="headerlink" title="一、关键概念定义"></a>一、关键概念定义</h2><ul>
+<li><strong>Latch 与 Lock（物理锁 vs 逻辑锁）</strong>：<strong>Latch</strong> 是保护内存&#x2F;缓冲池中数据结构（如 B-Tree 页面字节布局）短暂一致性的读写锁，持续时间仅为微秒级；<strong>Lock</strong> 是事务级逻辑锁，持续到事务提交&#x2F;回滚。B-Link Tree 并发算法解决的是 <strong>Latch</strong> 竞争问题。</li>
+<li><strong>Latch Coupling（锁耦合 &#x2F; Lock Crabbing）</strong>：传统并发 $B^+$-Tree 协议。线程向下遍历时必须<strong>先获取子节点 Latch，再释放父节点 Latch</strong>；悲观写路径在遇到不安全节点时需持有整条祖先链路的排他 Latch。</li>
+<li><strong>High Key（高键）</strong>：节点内部维护的上界键，用于界定当前节点负责的键空间上限。非最右节点均携带有效的 <code>high_key</code>；每层最右节点逻辑上满足 $\text{high\_key} &#x3D; +\infty$。</li>
+<li><strong>Right-Link Pointer（右兄弟指针）</strong>：同层每个非最右节点持有的指向其紧邻右兄弟节点的物理指针（内存地址或 PageID）。与普通 $B^+$-Tree 仅链接叶子层不同，<strong>B-Link Tree 在所有层级（含内部节点）均维护 <code>right_link</code></strong>。</li>
+<li><strong>Half-Split（半分裂 &#x2F; Incomplete Split）</strong>：子节点分裂已完成且左兄弟的 <code>right_link</code> 已指向新右兄弟，但父节点中尚未插入指向新右兄弟的下行指针（Downlink）的中间状态。在 B-Link Tree 中，该状态对所有并发读者完全合法且透明。</li>
+<li><strong>Move-Right（向右追踪）</strong>：访问节点 $u$ 时，若目标键越过 $u.\text{high\_key}$，先释放 $u$ 的 Latch，再沿 $u.\text{right\_link}$ 加锁追踪右兄弟节点，直至目标键落入当前节点覆盖区间。</li>
+<li><strong>Safe Node（安全节点）</strong>：不会因当前修改而触发分裂或合并的节点（如插入场景中键数满足 $|u.\text{keys}| &lt; M$ 的节点）。</li>
+</ul>
+<hr>
+<h2 id="二、传统并发-B-Tree-的核心瓶颈"><a href="#二、传统并发-B-Tree-的核心瓶颈" class="headerlink" title="二、传统并发 $B^+$-Tree 的核心瓶颈"></a>二、传统并发 $B^+$-Tree 的核心瓶颈</h2><p>传统 $B^+$-Tree 在高并发 OLTP 场景下面临三类结构性争用：</p>
+<ol>
+<li><strong>高层热点串行化</strong>：悲观锁耦合在写入前一路申请排他 Latch，一旦接近树根的节点处于“不安全”状态，整棵树的读写流量都会在根节点处排队串行化。</li>
+<li><strong>乐观重试风暴</strong>：即便改用“先一路共享 Latch（S-Latch）下行，遇满叶子再释放重走排他路径”的乐观策略，在热点区间高并发插入时仍会反复回退重试，显著劣化尾延迟（P99）。</li>
+<li><strong>跨层加锁引发死锁</strong>：父子双向操作若在持有子节点 Latch 时阻塞申请父节点 Latch，同时另一线程持有父节点 Latch 阻塞申请子节点 Latch，就会形成经典的 <strong>AB-BA 死锁</strong>。</li>
+</ol>
+<p>B-Link Tree 的突破在于将树从“严格同步的树形结构”扩展为“<strong>带同层有向无环链表的分层 DAG</strong>”，使陈旧父指针不再意味着错误路由，而仅意味着多执行一次局部的 <code>move_right</code> 跳转。</p>
+<hr>
+<h2 id="三、节点布局与形式化不变量"><a href="#三、节点布局与形式化不变量" class="headerlink" title="三、节点布局与形式化不变量"></a>三、节点布局与形式化不变量</h2><h3 id="3-1-分层结构示意图"><a href="#3-1-分层结构示意图" class="headerlink" title="3.1 分层结构示意图"></a>3.1 分层结构示意图</h3><div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+    subgraph L2[&quot;内部层 (Level 1) — 同样维护 right_link&quot;]
+        direction LR
+        I0[&quot;P0 | 15 | P1 | 30 | P2&lt;br&#x2F;&gt;high_key &#x3D; 30&quot;] --&gt;|right_link| I1[&quot;P3 | 50 | P4&lt;br&#x2F;&gt;high_key &#x3D; +∞&quot;]
+    end
+
+    subgraph L1[&quot;叶子层 (Level 0)&quot;]
+        direction LR
+        A[&quot;10, 15&lt;br&#x2F;&gt;high_key &#x3D; 15&quot;] --&gt;|right_link| B[&quot;20, 30&lt;br&#x2F;&gt;high_key &#x3D; 30&quot;]
+        B --&gt;|right_link| C[&quot;40, 50&lt;br&#x2F;&gt;high_key &#x3D; 50&quot;]
+        C --&gt;|right_link| D[&quot;60, 70&lt;br&#x2F;&gt;high_key &#x3D; +∞&quot;]
+    end
+
+    I0 --&gt; A
+    I0 --&gt; B
+    I1 --&gt; C
+    I1 --&gt; D
+  </pre></div>
+
+<p>假设节点阶数上限为 $M$（最多 $M$ 个键），内部节点 $u$ 保存有序分隔键 $[k_0, k_1, \dots, k_{c-1}]$ 与子指针 $[p_0, p_1, \dots, p_c]$（满足 $k_0 &lt; k_1 &lt; \dots &lt; k_{c-1}$）：</p>
+<ul>
+<li>$p_0$ 覆盖键区间 $(-\infty, k_0]$（或在同层中受左兄弟 <code>high_key</code> 约束）；</li>
+<li>$p_i\ (1 \le i \le c-1)$ 覆盖键区间 $(k_{i-1}, k_i]$；</li>
+<li>$p_c$ 覆盖键区间 $(k_{c-1}, u.\text{high\_key}]$（若 $u$ 为最右节点，则为 $(k_{c-1}, +\infty)$）。</li>
+</ul>
+<h3 id="3-2-四条核心不变量"><a href="#3-2-四条核心不变量" class="headerlink" title="3.2 四条核心不变量"></a>3.2 四条核心不变量</h3><p>在任意并发交错时刻（包括 Half-Split 尚未向上补全期间），B-Link Tree 必须严格满足：</p>
+<ol>
+<li><strong>键上界不变量</strong>：对任意非最右节点 $u$ 及 $u$ 内任意键 $k$：<br>$$k \le u.\text{high\_key}$$<br>若 $u$ 为内部节点，其所有分隔键严格满足 $k_i &lt; u.\text{high\_key}$。</li>
+<li><strong>同层单调与全连通不变量</strong>：若 $v &#x3D; u.\text{right\_link} \ne \text{nil}$，则对 $v$ 内任意键 $k_v$ 均满足：<br>$$u.\text{high\_key} &lt; k_v \le v.\text{high\_key}$$<br>且从任意层的最左节点出发，沿 <code>right_link</code> 可完整遍历该层所有未回收节点。</li>
+<li><strong>跨层可达性不变量（Half-Split 容错基石）</strong>：对于任意存在于树中的节点 $w$（即便其父节点尚未包含指向 $w$ 的 Downlink），必定存在某个已被父节点指向的同层左侧节点 $u$，使得沿 <code>right_link</code> 从 $u$ 有限步可达 $w$，且途中所有节点的 <code>high_key</code> 严格小于 $w$ 内的任意目标键。</li>
+<li><strong>单向发布顺序（Write Ordering）</strong>：将节点 $A$ 分裂为 $(A, B)$ 时，必须严格遵守：<ol>
+<li>先完整初始化新右节点 $B$（拷贝右半部分数据，置 $B.\text{high\_key} &#x3D; A.\text{high\_key}$、$B.\text{right\_link} &#x3D; A.\text{right\_link}$）并确保其对所有线程可见&#x2F;落盘；</li>
+<li>再更新左节点 $A$（截断右半数据，置 $A.\text{high\_key} &#x3D; \text{splitKey}$、$A.\text{right\_link} &#x3D; B$）。</li>
+</ol>
+</li>
+</ol>
+<h3 id="3-3-high-key-边界约定对比"><a href="#3-3-high-key-边界约定对比" class="headerlink" title="3.3 high_key 边界约定对比"></a>3.3 <code>high_key</code> 边界约定对比</h3><p>工程实现中存在两种等价但绝不能混用的 <code>high_key</code> 语义：</p>
+<table>
+<thead>
+<tr>
+<th align="left">边界约定</th>
+<th align="left">语义定义</th>
+<th align="left"><code>Search(k)</code> 向右判定条件</th>
+<th align="left">代表实现</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>包含式（Inclusive）</strong></td>
+<td align="left">节点内所有键满足 $k \le \text{high\_key}$</td>
+<td align="left"><code>k &gt; node.high_key</code></td>
+<td align="left">经典 Lehman-Yao（1981）论文</td>
+</tr>
+<tr>
+<td align="left"><strong>排除式（Exclusive）</strong></td>
+<td align="left">节点内所有键满足 $k &lt; \text{high\_key}$（唯一键语义）</td>
+<td align="left"><code>k &gt;= node.high_key</code></td>
+<td align="left"><strong>PostgreSQL <code>nbtree</code></strong></td>
+</tr>
+</tbody></table>
+<div class="note info flat"><p>在包含式 <code>high_key</code> 约定下，<strong>向下查找键 <code>k</code></strong> 与 <strong>向上补插新右兄弟 <code>splitKey</code></strong> 的 <code>move_right</code> 判定不同：前者使用 <code>k &gt; high_key</code>，而后者因新右兄弟覆盖的键<strong>严格大于</strong> <code>splitKey</code>，必须使用 <strong><code>splitKey &gt;= high_key</code></strong>。</p>
+</div>
+
+<hr>
+<h2 id="四、并发操作协议与死锁自由性证明"><a href="#四、并发操作协议与死锁自由性证明" class="headerlink" title="四、并发操作协议与死锁自由性证明"></a>四、并发操作协议与死锁自由性证明</h2><h3 id="4-1-Search（零锁耦合读取）"><a href="#4-1-Search（零锁耦合读取）" class="headerlink" title="4.1 Search（零锁耦合读取）"></a>4.1 Search（零锁耦合读取）</h3><ol>
+<li>读取根指针并对根节点加 S-Latch（读取根指针本身需受极短的 <code>rootMu</code> 保护，防止根指针切换竞争）；</li>
+<li>执行 <code>move_right</code>：若目标 <code>key &gt; curr.high_key</code>，<strong>先释放 <code>curr</code> 的 S-Latch</strong>，再对 <code>curr.right_link</code> 加 S-Latch 并循环判断；</li>
+<li>若到达叶子层，二分查找 <code>key</code>，拷贝结果后释放 S-Latch；</li>
+<li>若为内部层，定位子指针 <code>child</code>，<strong>先释放 <code>curr</code> 的 S-Latch</strong>，再对 <code>child</code> 加 S-Latch 并继续循环。</li>
+</ol>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    sequenceDiagram
+    participant R as Reader (Search key&#x3D;25)
+    participant P as Parent (旧指针仍指向 A)
+    participant A as Leaf A
+    participant B as Leaf B (新分裂右兄弟)
+    participant W as Writer (并发分裂 A)
+
+    R-&gt;&gt;P: 1. RLock(P) 读取子指针 A
+    R-&gt;&gt;P: 2. RUnlock(P)（不持父锁！）
+    Note over W,B: 并发窗口: A 分裂为 A([10,15], hk&#x3D;15) -&gt; B([20,25], hk&#x3D;30)&lt;br&#x2F;&gt;此时 P 中尚未插入 B 的 Downlink
+    W-&gt;&gt;A: 3. Lock(A), 写入并发布 B, 更新 A.hk&#x3D;15 &#x2F; A.right&#x3D;B, Unlock(A)
+    R-&gt;&gt;A: 4. RLock(A)
+    R-&gt;&gt;A: 5. 判定 25 &gt; A.hk(15) → 触发 move_right
+    R-&gt;&gt;A: 6. 记录 next&#x3D;B, RUnlock(A)
+    R-&gt;&gt;B: 7. RLock(B), 判定 25 &lt;&#x3D; B.hk(30)
+    R-&gt;&gt;B: 8. 在 B 中二分命中 key&#x3D;25, RUnlock(B)
+  </pre></div>
+
+<h3 id="4-2-Insert-与并发-Half-Split-传播"><a href="#4-2-Insert-与并发-Half-Split-传播" class="headerlink" title="4.2 Insert 与并发 Half-Split 传播"></a>4.2 Insert 与并发 Half-Split 传播</h3><ol>
+<li><strong>乐观下行记录栈</strong>：与 <code>Search</code> 相同，一路 S-Latch 向下遍历（零锁耦合），将每层经过 <code>move_right</code> 修正后的父节点压入本地 <code>stack</code>。</li>
+<li><strong>叶子写锁与再次追右</strong>：释放叶子 S-Latch，获取叶子 X-Latch，<strong>立刻再次执行 <code>move_right</code></strong>（吸收锁升级窗口内发生的并发分裂）。</li>
+<li><strong>快速路径</strong>：若键已存在则原地更新；若节点未满则有序插入并解锁返回。</li>
+<li><strong>叶子半分裂（Half-Split）</strong>：节点满时（键数 $&#x3D; M + 1$），设 <code>mid = len / 2</code>：<ul>
+<li>叶子分裂采用<strong>复制上推（Copy-Up）</strong>：<code>splitKey = keys[mid-1]</code> 留在左节点作为 <code>A.high_key</code>，右半部分 <code>keys[mid:]</code> 移入 <code>B</code>；</li>
+<li>先完整构造 <code>B</code> 并发布，再更新 <code>A</code> 的 <code>keys / high_key / right_link</code>。</li>
+</ul>
+</li>
+<li><strong>内部节点上推</strong>：内部节点分裂采用<strong>移位上推（Move-Up）</strong>：<code>promoteKey = keys[mid]</code> 从左右子节点同时移除，作为 <code>A.high_key</code> 并上推至父节点。</li>
+<li><strong>并发双分裂的顺序无关性</strong>：假设旧节点 $A$（覆盖区间上限 $30$）先后在 <code>15</code> 处分裂为 $(A, B_1)$、在 <code>12</code> 处分裂为 $(A, B_2)$。无论哪个线程先抵达父节点，按 <code>pos = min&#123; i | splitKey &lt; parent.keys[i] &#125;</code> 插入后，父节点均收敛为唯一合法状态 <code>keys = [12, 15, 30], children = [A, B2, B1, ...]</code>。</li>
+</ol>
+<h3 id="4-3-死锁自由性（Wait-For-Graph-无环证明）"><a href="#4-3-死锁自由性（Wait-For-Graph-无环证明）" class="headerlink" title="4.3 死锁自由性（Wait-For Graph 无环证明）"></a>4.3 死锁自由性（Wait-For Graph 无环证明）</h3><p>构建锁等待图 $G &#x3D; (V, E)$，若线程持节点 $u$ 的 Latch 并阻塞申请节点 $v$ 的 Latch，则添加有向边 $u \to v$。为每个节点赋予层级编号 $\text{level}(u)$（叶子为 $0$，向上递增）。</p>
+<p>考察所有并发操作可能产生的等待边：</p>
+<ul>
+<li><strong>下行遍历</strong>：线程先释放父节点 Latch，再申请子节点 Latch → <strong>不产生任何等待边</strong>；</li>
+<li><strong><code>move_right</code> 横向追踪</strong>：线程先释放当前节点 Latch，再申请 <code>right_link</code> 节点 Latch → <strong>不产生任何等待边</strong>；</li>
+<li><strong>向上分裂传播</strong>：<ul>
+<li><strong>Sagiv（1986）单锁方案</strong>：先释放子节点再锁父节点 → <strong>同时最多持有 1 把 Latch，绝对不可能成环</strong>；</li>
+<li><strong>Lehman-Yao（1981）&#x2F; PostgreSQL <code>nbtree</code> 方案</strong>：分裂时保持子节点 Latch 再申请父节点 Latch → 所有等待边严格满足 $\text{level}(u) &lt; \text{level}(v)$。</li>
+</ul>
+</li>
+</ul>
+<p>因此等待图 $G$ 为严格按层级递增的有向无环图（DAG），<strong>不存在循环等待条件，理论上绝对死锁自由</strong>。</p>
+<h3 id="4-4-复杂度分析"><a href="#4-4-复杂度分析" class="headerlink" title="4.4 复杂度分析"></a>4.4 复杂度分析</h3><p>设树中总键数为 $N$、节点平均扇出为 $f$，则树高为：<br>$$h &#x3D; \left\lceil \log_f N \right\rceil$$</p>
+<ul>
+<li><strong>读操作并发度</strong>：任意时刻最多持有 <strong>1 个</strong> S-Latch；无分裂竞争时总加锁次数为 $h$。</li>
+<li><strong>写操作（无分裂）</strong>：总加锁次数为 $h$，其中仅叶子层需 1 次 X-Latch。</li>
+<li><strong>写入并发分裂时</strong>：每发生 1 次并发越界分裂，读者&#x2F;写者仅额外付出 <strong>1 次同层 <code>move_right</code> 的 S&#x2F;X-Latch 跳转</strong>（摊还 $O(1)$）。</li>
+</ul>
+<hr>
+<h2 id="五、Go-语言核心实现"><a href="#五、Go-语言核心实现" class="headerlink" title="五、Go 语言核心实现"></a>五、Go 语言核心实现</h2><p>下面给出一个完整的内存态并发 B-Link Tree 核心实现（包含 <code>high_key</code>、<code>right_link</code>、零锁耦合 <code>Search</code>、以及<strong>能正确处理根在并发窗口内连续增长多层</strong>的 <code>level</code>-aware <code>insertParent</code>）：</p>
+<figure class="highlight go"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br><span class="line">77</span><br><span class="line">78</span><br><span class="line">79</span><br><span class="line">80</span><br><span class="line">81</span><br><span class="line">82</span><br><span class="line">83</span><br><span class="line">84</span><br><span class="line">85</span><br><span class="line">86</span><br><span class="line">87</span><br><span class="line">88</span><br><span class="line">89</span><br><span class="line">90</span><br><span class="line">91</span><br><span class="line">92</span><br><span class="line">93</span><br><span class="line">94</span><br><span class="line">95</span><br><span class="line">96</span><br><span class="line">97</span><br><span class="line">98</span><br><span class="line">99</span><br><span class="line">100</span><br><span class="line">101</span><br><span class="line">102</span><br><span class="line">103</span><br><span class="line">104</span><br><span class="line">105</span><br><span class="line">106</span><br><span class="line">107</span><br><span class="line">108</span><br><span class="line">109</span><br><span class="line">110</span><br><span class="line">111</span><br><span class="line">112</span><br><span class="line">113</span><br><span class="line">114</span><br><span class="line">115</span><br><span class="line">116</span><br><span class="line">117</span><br><span class="line">118</span><br><span class="line">119</span><br><span class="line">120</span><br><span class="line">121</span><br><span class="line">122</span><br><span class="line">123</span><br><span class="line">124</span><br><span class="line">125</span><br><span class="line">126</span><br><span class="line">127</span><br><span class="line">128</span><br><span class="line">129</span><br><span class="line">130</span><br><span class="line">131</span><br><span class="line">132</span><br><span class="line">133</span><br><span class="line">134</span><br><span class="line">135</span><br><span class="line">136</span><br><span class="line">137</span><br><span class="line">138</span><br><span class="line">139</span><br><span class="line">140</span><br><span class="line">141</span><br><span class="line">142</span><br><span class="line">143</span><br><span class="line">144</span><br><span class="line">145</span><br><span class="line">146</span><br><span class="line">147</span><br><span class="line">148</span><br><span class="line">149</span><br><span class="line">150</span><br><span class="line">151</span><br><span class="line">152</span><br><span class="line">153</span><br><span class="line">154</span><br><span class="line">155</span><br><span class="line">156</span><br><span class="line">157</span><br><span class="line">158</span><br><span class="line">159</span><br><span class="line">160</span><br><span class="line">161</span><br><span class="line">162</span><br><span class="line">163</span><br><span class="line">164</span><br><span class="line">165</span><br><span class="line">166</span><br><span class="line">167</span><br><span class="line">168</span><br><span class="line">169</span><br><span class="line">170</span><br><span class="line">171</span><br><span class="line">172</span><br><span class="line">173</span><br><span class="line">174</span><br><span class="line">175</span><br><span class="line">176</span><br><span class="line">177</span><br><span class="line">178</span><br><span class="line">179</span><br><span class="line">180</span><br><span class="line">181</span><br><span class="line">182</span><br><span class="line">183</span><br><span class="line">184</span><br><span class="line">185</span><br><span class="line">186</span><br><span class="line">187</span><br><span class="line">188</span><br><span class="line">189</span><br><span class="line">190</span><br><span class="line">191</span><br><span class="line">192</span><br><span class="line">193</span><br><span class="line">194</span><br><span class="line">195</span><br><span class="line">196</span><br><span class="line">197</span><br><span class="line">198</span><br><span class="line">199</span><br><span class="line">200</span><br><span class="line">201</span><br><span class="line">202</span><br><span class="line">203</span><br><span class="line">204</span><br><span class="line">205</span><br><span class="line">206</span><br><span class="line">207</span><br><span class="line">208</span><br><span class="line">209</span><br><span class="line">210</span><br><span class="line">211</span><br><span class="line">212</span><br><span class="line">213</span><br><span class="line">214</span><br><span class="line">215</span><br><span class="line">216</span><br><span class="line">217</span><br><span class="line">218</span><br><span class="line">219</span><br><span class="line">220</span><br><span class="line">221</span><br><span class="line">222</span><br><span class="line">223</span><br><span class="line">224</span><br><span class="line">225</span><br><span class="line">226</span><br><span class="line">227</span><br><span class="line">228</span><br><span class="line">229</span><br><span class="line">230</span><br><span class="line">231</span><br><span class="line">232</span><br><span class="line">233</span><br><span class="line">234</span><br><span class="line">235</span><br><span class="line">236</span><br><span class="line">237</span><br><span class="line">238</span><br><span class="line">239</span><br><span class="line">240</span><br><span class="line">241</span><br><span class="line">242</span><br><span class="line">243</span><br><span class="line">244</span><br><span class="line">245</span><br><span class="line">246</span><br><span class="line">247</span><br><span class="line">248</span><br><span class="line">249</span><br><span class="line">250</span><br><span class="line">251</span><br><span class="line">252</span><br><span class="line">253</span><br><span class="line">254</span><br><span class="line">255</span><br><span class="line">256</span><br><span class="line">257</span><br><span class="line">258</span><br><span class="line">259</span><br><span class="line">260</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">package</span> blink</span><br><span class="line"></span><br><span class="line"><span class="keyword">import</span> (</span><br><span class="line">	<span class="string">&quot;sort&quot;</span></span><br><span class="line">	<span class="string">&quot;sync&quot;</span></span><br><span class="line">)</span><br><span class="line"></span><br><span class="line"><span class="comment">// Node 表示 B-Link Tree 节点。</span></span><br><span class="line"><span class="comment">// 采用包含式 High Key 约定（Lehman-Yao 1981）：</span></span><br><span class="line"><span class="comment">//   - 若 hasHighKey == true：节点内所有键 &lt;= highKey，且 rightLink != nil。</span></span><br><span class="line"><span class="comment">//   - 内部节点：len(children) == len(keys) + 1；</span></span><br><span class="line"><span class="comment">//     children[i] 覆盖 (keys[i-1], keys[i]]。</span></span><br><span class="line"><span class="keyword">type</span> Node <span class="keyword">struct</span> &#123;</span><br><span class="line">	mu         sync.RWMutex</span><br><span class="line">	level      <span class="type">int</span> <span class="comment">// 叶子层为 0，每向上一层 +1</span></span><br><span class="line">	keys       []<span class="type">int</span></span><br><span class="line">	vals       []<span class="type">any</span>   <span class="comment">// 仅 level == 0 使用</span></span><br><span class="line">	children   []*Node <span class="comment">// 仅 level &gt; 0 使用</span></span><br><span class="line">	hasHighKey <span class="type">bool</span></span><br><span class="line">	highKey    <span class="type">int</span></span><br><span class="line">	rightLink  *Node</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">type</span> Tree <span class="keyword">struct</span> &#123;</span><br><span class="line">	rootMu  sync.RWMutex</span><br><span class="line">	root    *Node</span><br><span class="line">	maxKeys <span class="type">int</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="title">NewTree</span><span class="params">(maxKeys <span class="type">int</span>)</span></span> *Tree &#123;</span><br><span class="line">	<span class="keyword">if</span> maxKeys &lt; <span class="number">3</span> &#123;</span><br><span class="line">		maxKeys = <span class="number">3</span></span><br><span class="line">	&#125;</span><br><span class="line">	<span class="keyword">return</span> &amp;Tree&#123;</span><br><span class="line">		root:    &amp;Node&#123;level: <span class="number">0</span>&#125;,</span><br><span class="line">		maxKeys: maxKeys,</span><br><span class="line">	&#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="params">(n *Node)</span> <span class="title">isLeaf</span><span class="params">()</span></span> <span class="type">bool</span> &#123; <span class="keyword">return</span> n.level == <span class="number">0</span> &#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// findChildIndex 定位涵盖 target 的子节点（inclusive=true 使用 &lt;=，false 使用 &lt;）。</span></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="params">(n *Node)</span> <span class="title">findChildIndex</span><span class="params">(target <span class="type">int</span>, inclusive <span class="type">bool</span>)</span></span> <span class="type">int</span> &#123;</span><br><span class="line">	<span class="keyword">if</span> inclusive &#123;</span><br><span class="line">		<span class="keyword">return</span> sort.Search(<span class="built_in">len</span>(n.keys), <span class="function"><span class="keyword">func</span><span class="params">(i <span class="type">int</span>)</span></span> <span class="type">bool</span> &#123;</span><br><span class="line">			<span class="keyword">return</span> target &lt;= n.keys[i]</span><br><span class="line">		&#125;)</span><br><span class="line">	&#125;</span><br><span class="line">	<span class="keyword">return</span> sort.Search(<span class="built_in">len</span>(n.keys), <span class="function"><span class="keyword">func</span><span class="params">(i <span class="type">int</span>)</span></span> <span class="type">bool</span> &#123;</span><br><span class="line">		<span class="keyword">return</span> target &lt; n.keys[i]</span><br><span class="line">	&#125;)</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// moveRight 沿 rightLink 追踪至覆盖 target 的节点。</span></span><br><span class="line"><span class="comment">// 调用前提：调用者已持有 n 的读锁（writeLock=false）或写锁（writeLock=true）。</span></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="title">moveRight</span><span class="params">(n *Node, target <span class="type">int</span>, inclusive <span class="type">bool</span>, writeLock <span class="type">bool</span>)</span></span> *Node &#123;</span><br><span class="line">	<span class="keyword">for</span> n.hasHighKey &#123;</span><br><span class="line">		needMove := target &gt; n.highKey</span><br><span class="line">		<span class="keyword">if</span> !inclusive &#123;</span><br><span class="line">			<span class="comment">// 用于向上插入新右兄弟 splitKey：右兄弟的键严格大于 splitKey</span></span><br><span class="line">			needMove = target &gt;= n.highKey</span><br><span class="line">		&#125;</span><br><span class="line">		<span class="keyword">if</span> !needMove &#123;</span><br><span class="line">			<span class="keyword">break</span></span><br><span class="line">		&#125;</span><br><span class="line">		next := n.rightLink</span><br><span class="line">		<span class="keyword">if</span> writeLock &#123;</span><br><span class="line">			n.mu.Unlock()</span><br><span class="line">			next.mu.Lock()</span><br><span class="line">		&#125; <span class="keyword">else</span> &#123;</span><br><span class="line">			n.mu.RUnlock()</span><br><span class="line">			next.mu.RLock()</span><br><span class="line">		&#125;</span><br><span class="line">		n = next</span><br><span class="line">	&#125;</span><br><span class="line">	<span class="keyword">return</span> n</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="params">(t *Tree)</span> <span class="title">getRootRLocked</span><span class="params">()</span></span> *Node &#123;</span><br><span class="line">	t.rootMu.RLock()</span><br><span class="line">	r := t.root</span><br><span class="line">	r.mu.RLock()</span><br><span class="line">	t.rootMu.RUnlock()</span><br><span class="line">	<span class="keyword">return</span> r</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// Search 零锁耦合读取：任意时刻最多持有 1 个节点读锁。</span></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="params">(t *Tree)</span> <span class="title">Search</span><span class="params">(key <span class="type">int</span>)</span></span> (<span class="type">any</span>, <span class="type">bool</span>) &#123;</span><br><span class="line">	curr := t.getRootRLocked()</span><br><span class="line">	<span class="keyword">for</span> &#123;</span><br><span class="line">		curr = moveRight(curr, key, <span class="literal">true</span>, <span class="literal">false</span>)</span><br><span class="line">		<span class="keyword">if</span> curr.isLeaf() &#123;</span><br><span class="line">			idx := sort.SearchInts(curr.keys, key)</span><br><span class="line">			<span class="keyword">if</span> idx &lt; <span class="built_in">len</span>(curr.keys) &amp;&amp; curr.keys[idx] == key &#123;</span><br><span class="line">				val := curr.vals[idx]</span><br><span class="line">				curr.mu.RUnlock()</span><br><span class="line">				<span class="keyword">return</span> val, <span class="literal">true</span></span><br><span class="line">			&#125;</span><br><span class="line">			curr.mu.RUnlock()</span><br><span class="line">			<span class="keyword">return</span> <span class="literal">nil</span>, <span class="literal">false</span></span><br><span class="line">		&#125;</span><br><span class="line">		next := curr.children[curr.findChildIndex(key, <span class="literal">true</span>)]</span><br><span class="line">		curr.mu.RUnlock() <span class="comment">// 先释放父锁，再获取子锁</span></span><br><span class="line">		next.mu.RLock()</span><br><span class="line">		curr = next</span><br><span class="line">	&#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// Insert 并发插入或更新键值（采用 Sagiv 风格单锁向上传播）。</span></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="params">(t *Tree)</span> <span class="title">Insert</span><span class="params">(key <span class="type">int</span>, val <span class="type">any</span>)</span></span> &#123;</span><br><span class="line">	<span class="keyword">var</span> stack []*Node</span><br><span class="line">	curr := t.getRootRLocked()</span><br><span class="line"></span><br><span class="line">	<span class="comment">// 1. 乐观读锁下行至叶子，沿途记录每层修正后的父节点</span></span><br><span class="line">	<span class="keyword">for</span> !curr.isLeaf() &#123;</span><br><span class="line">		curr = moveRight(curr, key, <span class="literal">true</span>, <span class="literal">false</span>)</span><br><span class="line">		stack = <span class="built_in">append</span>(stack, curr)</span><br><span class="line">		next := curr.children[curr.findChildIndex(key, <span class="literal">true</span>)]</span><br><span class="line">		curr.mu.RUnlock()</span><br><span class="line">		next.mu.RLock()</span><br><span class="line">		curr = next</span><br><span class="line">	&#125;</span><br><span class="line"></span><br><span class="line">	<span class="comment">// 2. 叶子读锁切换为写锁，并再次执行 moveRight 吸收升级窗口内的分裂</span></span><br><span class="line">	curr.mu.RUnlock()</span><br><span class="line">	curr.mu.Lock()</span><br><span class="line">	curr = moveRight(curr, key, <span class="literal">true</span>, <span class="literal">true</span>)</span><br><span class="line"></span><br><span class="line">	idx := sort.SearchInts(curr.keys, key)</span><br><span class="line">	<span class="keyword">if</span> idx &lt; <span class="built_in">len</span>(curr.keys) &amp;&amp; curr.keys[idx] == key &#123;</span><br><span class="line">		curr.vals[idx] = val</span><br><span class="line">		curr.mu.Unlock()</span><br><span class="line">		<span class="keyword">return</span></span><br><span class="line">	&#125;</span><br><span class="line"></span><br><span class="line">	curr.keys = insertAt(curr.keys, idx, key)</span><br><span class="line">	curr.vals = insertAt(curr.vals, idx, val)</span><br><span class="line"></span><br><span class="line">	<span class="keyword">if</span> <span class="built_in">len</span>(curr.keys) &lt;= t.maxKeys &#123;</span><br><span class="line">		curr.mu.Unlock()</span><br><span class="line">		<span class="keyword">return</span></span><br><span class="line">	&#125;</span><br><span class="line"></span><br><span class="line">	<span class="comment">// 3. 叶子 Half-Split（Copy-Up）：先完整构造 right，再更新 left 挂载 rightLink</span></span><br><span class="line">	mid := <span class="built_in">len</span>(curr.keys) / <span class="number">2</span></span><br><span class="line">	right := &amp;Node&#123;</span><br><span class="line">		level:      <span class="number">0</span>,</span><br><span class="line">		keys:       <span class="built_in">append</span>([]<span class="type">int</span>(<span class="literal">nil</span>), curr.keys[mid:]...),</span><br><span class="line">		vals:       <span class="built_in">append</span>([]<span class="type">any</span>(<span class="literal">nil</span>), curr.vals[mid:]...),</span><br><span class="line">		hasHighKey: curr.hasHighKey,</span><br><span class="line">		highKey:    curr.highKey,</span><br><span class="line">		rightLink:  curr.rightLink,</span><br><span class="line">	&#125;</span><br><span class="line">	curr.keys = <span class="built_in">append</span>([]<span class="type">int</span>(<span class="literal">nil</span>), curr.keys[:mid]...)</span><br><span class="line">	curr.vals = <span class="built_in">append</span>([]<span class="type">any</span>(<span class="literal">nil</span>), curr.vals[:mid]...)</span><br><span class="line">	splitKey := curr.keys[<span class="built_in">len</span>(curr.keys)<span class="number">-1</span>]</span><br><span class="line">	curr.highKey = splitKey</span><br><span class="line">	curr.hasHighKey = <span class="literal">true</span></span><br><span class="line">	curr.rightLink = right</span><br><span class="line"></span><br><span class="line">	left := curr</span><br><span class="line">	curr.mu.Unlock()</span><br><span class="line"></span><br><span class="line">	<span class="comment">// 4. 自底向上补插 Downlink (splitKey, right)</span></span><br><span class="line">	t.insertParent(stack, left, right, splitKey)</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// acquireParentLocked 获取位于 targetLevel = left.level + 1 的父节点并持有写锁。</span></span><br><span class="line"><span class="comment">// 若 stack 已空且并发窗口内树根已被其他线程抬升多层，则从新根重新下行定位至 targetLevel，</span></span><br><span class="line"><span class="comment">// 避免误将低层 Downlink 插入更高层级节点而破坏树高不变量。</span></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="params">(t *Tree)</span> <span class="title">acquireParentLocked</span><span class="params">(stack []*Node, left, right *Node, splitKey <span class="type">int</span>)</span></span> ([]*Node, *Node, <span class="type">bool</span>) &#123;</span><br><span class="line">	<span class="keyword">if</span> <span class="built_in">len</span>(stack) &gt; <span class="number">0</span> &#123;</span><br><span class="line">		parent := stack[<span class="built_in">len</span>(stack)<span class="number">-1</span>]</span><br><span class="line">		stack = stack[:<span class="built_in">len</span>(stack)<span class="number">-1</span>]</span><br><span class="line">		parent.mu.Lock()</span><br><span class="line">		parent = moveRight(parent, splitKey, <span class="literal">false</span>, <span class="literal">true</span>)</span><br><span class="line">		<span class="keyword">return</span> stack, parent, <span class="literal">false</span></span><br><span class="line">	&#125;</span><br><span class="line"></span><br><span class="line">	targetLevel := left.level + <span class="number">1</span></span><br><span class="line">	t.rootMu.Lock()</span><br><span class="line">	<span class="keyword">if</span> t.root == left &#123;</span><br><span class="line">		t.root = &amp;Node&#123;</span><br><span class="line">			level:    targetLevel,</span><br><span class="line">			keys:     []<span class="type">int</span>&#123;splitKey&#125;,</span><br><span class="line">			children: []*Node&#123;left, right&#125;,</span><br><span class="line">		&#125;</span><br><span class="line">		t.rootMu.Unlock()</span><br><span class="line">		<span class="keyword">return</span> stack, <span class="literal">nil</span>, <span class="literal">true</span> <span class="comment">// 已成功创建新根，传播结束</span></span><br><span class="line">	&#125;</span><br><span class="line">	curr := t.root</span><br><span class="line">	curr.mu.RLock()</span><br><span class="line">	t.rootMu.Unlock()</span><br><span class="line"></span><br><span class="line">	<span class="comment">// 自新根下行至 targetLevel，按 splitKey+ε（inclusive=false）定位分支</span></span><br><span class="line">	<span class="keyword">for</span> curr.level &gt; targetLevel &#123;</span><br><span class="line">		curr = moveRight(curr, splitKey, <span class="literal">false</span>, <span class="literal">false</span>)</span><br><span class="line">		next := curr.children[curr.findChildIndex(splitKey, <span class="literal">false</span>)]</span><br><span class="line">		curr.mu.RUnlock()</span><br><span class="line">		next.mu.RLock()</span><br><span class="line">		curr = next</span><br><span class="line">	&#125;</span><br><span class="line"></span><br><span class="line">	curr.mu.RUnlock()</span><br><span class="line">	curr.mu.Lock()</span><br><span class="line">	curr = moveRight(curr, splitKey, <span class="literal">false</span>, <span class="literal">true</span>)</span><br><span class="line">	<span class="keyword">return</span> stack, curr, <span class="literal">false</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="params">(t *Tree)</span> <span class="title">insertParent</span><span class="params">(stack []*Node, left, right *Node, splitKey <span class="type">int</span>)</span></span> &#123;</span><br><span class="line">	<span class="keyword">for</span> &#123;</span><br><span class="line">		<span class="keyword">var</span> (</span><br><span class="line">			parent *Node</span><br><span class="line">			done   <span class="type">bool</span></span><br><span class="line">		)</span><br><span class="line">		stack, parent, done = t.acquireParentLocked(stack, left, right, splitKey)</span><br><span class="line">		<span class="keyword">if</span> done &#123;</span><br><span class="line">			<span class="keyword">return</span></span><br><span class="line">		&#125;</span><br><span class="line"></span><br><span class="line">		<span class="comment">// 插入位置满足 splitKey &lt; parent.keys[pos]，保证并发双分裂顺序无关</span></span><br><span class="line">		pos := parent.findChildIndex(splitKey, <span class="literal">false</span>)</span><br><span class="line">		parent.keys = insertAt(parent.keys, pos, splitKey)</span><br><span class="line">		parent.children = insertAt(parent.children, pos+<span class="number">1</span>, right)</span><br><span class="line"></span><br><span class="line">		<span class="keyword">if</span> <span class="built_in">len</span>(parent.keys) &lt;= t.maxKeys &#123;</span><br><span class="line">			parent.mu.Unlock()</span><br><span class="line">			<span class="keyword">return</span></span><br><span class="line">		&#125;</span><br><span class="line"></span><br><span class="line">		<span class="comment">// 内部节点 Half-Split（Move-Up）：提升中间键 promoteKey</span></span><br><span class="line">		mid := <span class="built_in">len</span>(parent.keys) / <span class="number">2</span></span><br><span class="line">		promoteKey := parent.keys[mid]</span><br><span class="line">		newRight := &amp;Node&#123;</span><br><span class="line">			level:      parent.level,</span><br><span class="line">			keys:       <span class="built_in">append</span>([]<span class="type">int</span>(<span class="literal">nil</span>), parent.keys[mid+<span class="number">1</span>:]...),</span><br><span class="line">			children:   <span class="built_in">append</span>([]*Node(<span class="literal">nil</span>), parent.children[mid+<span class="number">1</span>:]...),</span><br><span class="line">			hasHighKey: parent.hasHighKey,</span><br><span class="line">			highKey:    parent.highKey,</span><br><span class="line">			rightLink:  parent.rightLink,</span><br><span class="line">		&#125;</span><br><span class="line">		parent.keys = <span class="built_in">append</span>([]<span class="type">int</span>(<span class="literal">nil</span>), parent.keys[:mid]...)</span><br><span class="line">		parent.children = <span class="built_in">append</span>([]*Node(<span class="literal">nil</span>), parent.children[:mid+<span class="number">1</span>]...)</span><br><span class="line">		parent.highKey = promoteKey</span><br><span class="line">		parent.hasHighKey = <span class="literal">true</span></span><br><span class="line">		parent.rightLink = newRight</span><br><span class="line"></span><br><span class="line">		left = parent</span><br><span class="line">		right = newRight</span><br><span class="line">		splitKey = promoteKey</span><br><span class="line">		parent.mu.Unlock()</span><br><span class="line">	&#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="title">insertAt</span>[<span class="title">T</span> <span class="title">any</span>]<span class="params">(s []T, idx <span class="type">int</span>, val T)</span></span> []T &#123;</span><br><span class="line">	s = <span class="built_in">append</span>(s, val)</span><br><span class="line">	<span class="built_in">copy</span>(s[idx+<span class="number">1</span>:], s[idx:])</span><br><span class="line">	s[idx] = val</span><br><span class="line">	<span class="keyword">return</span> s</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<div class="note info flat"><p><strong>并发安全性要点</strong>：上述实现在 GC 语言中天然免除了物理页提前释放导致的悬垂指针问题；同时通过 <code>acquireParentLocked</code> 中的 <code>level</code> 校验，彻底修复了“栈空后树高并发暴涨 2 层以上导致层级错乱”的经典隐患。</p>
+</div>
+
+<hr>
+<h2 id="六、删除、页面回收与崩溃恢复"><a href="#六、删除、页面回收与崩溃恢复" class="headerlink" title="六、删除、页面回收与崩溃恢复"></a>六、删除、页面回收与崩溃恢复</h2><p>原始 Lehman-Yao（1981）论文仅定义了键级原地删除，未提供在线物理合并与页回收。原因是<strong>悬垂指针（Dangling Pointer）问题</strong>：一旦将空页 $B$ 立刻释放复用，刚释放父锁但手里握着指向 $B$ 的慢读者仍会跳入错误数据页。</p>
+<p>工业级存储引擎（以 PostgreSQL <code>nbtree</code> 为代表）采用以下完整闭环解决该问题：</p>
+<ol>
+<li><strong>键级逻辑删除</strong>：常规 <code>DELETE</code> 仅在叶子页将元组标记为死元组（LP_DEAD），不立即触发结构重平衡，避免高频震荡。</li>
+<li><strong>两阶段物理删页（VACUUM）</strong>：<ul>
+<li>阶段一（标记 <code>half-dead</code>）：确认目标页完全为空，从父节点摘除其 Downlink，保留其 <code>right_link</code>（防止正在路过的读者断链）；</li>
+<li>阶段二（标记 <code>dead</code>）：将其左兄弟的 <code>right_link</code> 旁路指向其右兄弟，并将本页标记为 <code>dead</code>。</li>
+</ul>
+</li>
+<li><strong>延迟页复用（Epoch &#x2F; MVCC 屏障）</strong>：仅当全局最老并发索引扫描与事务快照水位（如 <code>GlobalXmin</code> &#x2F; Epoch Counter）越过删页时刻，确保<strong>绝无任何活跃线程持有指向该页的旧指针</strong>后，才将该页投入 Free Space Map（FSM）重新分配。</li>
+<li><strong>半分裂崩溃恢复（<code>BTP_INCOMPLETE_SPLIT</code>）</strong>：在磁盘引擎中，子页分裂与父页插入 Downlink 无法靠单页原子写完成。PostgreSQL 在分裂时于左页打上 <code>BTP_INCOMPLETE_SPLIT</code> 标志并写 WAL；即便在插入父指针前突然断电，重启后任何后续修改线程（或 <code>VACUUM</code>）遇到该标志时都会自动调用 <code>_bt_finish_split</code> 补齐父节点指针，使结构完全自愈。</li>
+</ol>
+<hr>
+<h2 id="七、演进与工业对比"><a href="#七、演进与工业对比" class="headerlink" title="七、演进与工业对比"></a>七、演进与工业对比</h2><table>
+<thead>
+<tr>
+<th align="left">维度</th>
+<th align="left">Lehman-Yao（1981）</th>
+<th align="left">Sagiv（1986）改进</th>
+<th align="left">PostgreSQL <code>nbtree</code></th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong><code>high_key</code> 约定</strong></td>
+<td align="left">包含式（<code>&gt;</code>）</td>
+<td align="left">包含式（<code>&gt;</code>）</td>
+<td align="left">排除式（<code>&gt;=</code>）</td>
+</tr>
+<tr>
+<td align="left"><strong>分裂传播锁策略</strong></td>
+<td align="left">保持子锁再锁父锁（底向上锁耦合）</td>
+<td align="left">先放子锁再锁父锁（单锁传播）</td>
+<td align="left">保持左右子页锁向上锁父页（简化恢复与删页交互）</td>
+</tr>
+<tr>
+<td align="left"><strong>反向扫描支持</strong></td>
+<td align="left">仅 <code>right_link</code></td>
+<td align="left">仅 <code>right_link</code></td>
+<td align="left">增加 <strong><code>left_link</code></strong> 双向链 + 非阻塞防死锁回退</td>
+</tr>
+<tr>
+<td align="left"><strong>重复键处理</strong></td>
+<td align="left">假定键唯一</td>
+<td align="left">假定键唯一</td>
+<td align="left">内部拼接 <code>(key, heap TID)</code> 强制唯一 + Posting List 去重压缩</td>
+</tr>
+<tr>
+<td align="left"><strong>删页与回收</strong></td>
+<td align="left">仅原地键删</td>
+<td align="left">仅逻辑压缩与异步回收思路</td>
+<td align="left">两阶段删页（<code>half-dead</code> → <code>dead</code>）+ MVCC 安全屏障</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="八、常见工程陷阱（Pitfalls）"><a href="#八、常见工程陷阱（Pitfalls）" class="headerlink" title="八、常见工程陷阱（Pitfalls）"></a>八、常见工程陷阱（Pitfalls）</h2><div class="note warning flat"><ol>
+<li><strong>引入 <code>left_link</code> 反向扫描引发 AB-BA 死锁</strong>：右向追踪（<code>A -&gt; B</code>）与左向扫描（<code>B -&gt; A</code>）锁序相反。反向扫描向左移动时绝不能阻塞等待 <code>left_link</code> 锁，必须采用<strong>非阻塞尝试加锁（<code>ConditionalLock</code>）</strong>，失败后释放当前页锁并重新自顶向下定位或退避重试。</li>
+<li><strong>分裂写入顺序错误导致“瞬态数据黑洞”</strong>：若先更新了 <code>left.high_key = splitKey</code> 并释放锁，而 <code>right</code> 尚未完成构造或 <code>left.right_link</code> 尚未指向 <code>right</code>，并发读线程会沿错误链表跳过目标键或空指针崩溃。<strong>必须先让 <code>right</code> 完整可见，再更新 <code>left</code></strong>。</li>
+<li><strong>根并发多层暴涨时的栈失配 Bug</strong>：在无锁耦合的向上传播中，若某线程因 <code>stack</code> 为空回退去锁 <code>root</code>，却发现 <code>t.root</code> 已不是 <code>left</code> 且树高已被其他线程连升 2 层以上，直接往新 <code>root</code> 插入低层指针会立刻破坏树高不变量。必须像前文 <code>acquireParentLocked</code> 一样校验 <code>level</code> 并重新下行至 <code>left.level + 1</code>。</li>
+<li><strong>混淆 <code>&gt;</code> 与 <code>&gt;=</code> 边界判断</strong>：在包含式 <code>high_key</code> 下，<code>Search</code> 判定使用 <code>key &gt; high_key</code>，而向上插 <code>splitKey</code> 必须使用 <code>splitKey &gt;= high_key</code>。一旦混用，边界分裂键会插错兄弟父节点，引发后续查询永久丢键。</li>
+<li><strong>忽略最右页单点自增热点</strong>：B-Link Tree 消除了父子锁耦合，但严格单调递增的主键（如 <code>SERIAL</code> &#x2F; 雪花 ID）仍会全部竞争同一张<strong>最右叶子页</strong>。工程上需结合 <strong>Fastpath 最右页缓存</strong>、合理 <code>fillfactor</code> 或哈希分桶键缓解争用。</li>
+<li><strong>在非 GC 语言中跳过延迟回收直接复用已删页</strong>：C &#x2F; C++ &#x2F; Rust 实现物理删页时，缺少 <strong>Epoch-Based Reclamation &#x2F; Hazard Pointer &#x2F; MVCC 屏障</strong> 保护会导致极难复现的 Use-After-Free 与静默数据损坏。</li>
+</ol>
+</div>
+
+<hr>
+<h2 id="九、总结"><a href="#九、总结" class="headerlink" title="九、总结"></a>九、总结</h2><p>B-Link Tree 是并发数据结构设计中“<strong>用微小空间换取极高并发自由度</strong>”的典范：仅通过为每层节点增加 <code>high_key</code> 与 <code>right_link</code>，并在语义上允许合法的 <code>Half-Split</code> 瞬态，就彻底解耦了父子节点的 Latch 生命周期，将读路径持锁上限压缩至 <strong>1 把锁</strong>。在工程落地中，只要严格守住<strong>单向发布顺序、<code>high_key</code> 边界一致性、跨层 <code>level</code> 校验、反向扫描防死锁、半分裂 WAL 自愈与延迟页回收</strong>六条底线，就能构建出如 PostgreSQL <code>nbtree</code> 般稳健的工业级并发索引。</p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg">TeaTang</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg/72095de6bac2/">https://blog.tbf1211.xx.kg/72095de6bac2/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://blog.tbf1211.xx.kg" target="_blank">1024 维度</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E7%AE%97%E6%B3%95/">算法</a><a class="post-meta__tags" href="/tags/%E6%95%B0%E6%8D%AE%E7%BB%93%E6%9E%84/">数据结构</a><a class="post-meta__tags" href="/tags/2025/">2025</a></div><div class="post-share"><div class="social-share" data-image="/img/cover/default_cover-09.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/47e333ca4c24/" title="B+ Tree 与 B-Link Tree 深度对比：结构演化、并发锁协议与工业取舍"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-05.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">B+ Tree 与 B-Link Tree 深度对比：结构演化、并发锁协议与工业取舍</div></div><div class="info-2"><div class="info-item-1"> B-Link Tree 并非与 B+ Tree 并列的异构数据结构，而是 B+ Tree 面向高并发访问的协议级增强变体（Lehman &amp; Yao, 1981）。二者在查询语义、磁盘扇出、单线程渐近复杂度与范围扫描模型上几乎完全等价；真正的分水岭在于——是否允许父子节点的分裂暂时失步（Half-Split），以及由此决定的并发 Latch 生命周期、死锁模型与崩溃恢复机制。  核心洞察：传统 B+ Tree 追求每时每刻严格一致的树形拓扑，代价是在并发修改时必须依赖锁耦合（Latch Coupling）或索引级结构锁（如 SX-Lock）保护父子路径；B-Link Tree 则通过在所有层级引入 high_key 与 right_link，主动接纳瞬态“陈旧父指针”，换取读操作零锁耦合（至多持 1 把 Latch）与无死锁的细粒度并发分裂。    一、关键概念定义 B+ Tree：经典平衡多路搜索树。所有实际记录&#x2F;行指针仅存于叶子节点，内部节点仅存放路由键与子指针，叶子层通过链表串联以支持范围扫描。 B-Link Tree：在 B+ Tree 基础上为每一层的...</div></div></div></a><a class="pagination-related" href="/6b2d6f99090f/" title="Go 语言 Casbin 授权库详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-14.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">Go 语言 Casbin 授权库详解</div></div><div class="info-2"><div class="info-item-1"> Casbin 是一个强大且高效的开源访问控制库，它支持多种访问控制模型，例如 ACL (Access Control List)、RBAC (Role-Based Access Control)、ABAC (Attribute-Based Access Control) 等。Casbin 的设计理念是“授权逻辑与业务逻辑分离”，它将授权策略存储在外部配置中，并通过统一的 API 进行管理和验证。Go 语言版本的 github.com/casbin/casbin/v2 是其最活跃和功能最完善的实现之一。  核心思想：提供一个通用的访问控制框架，通过独立的模型配置 (Model) 和策略数据 (Policy) 来定义和管理应用程序的授权规则，使授权逻辑与核心业务代码解耦，实现高度的灵活性和可维护性。   一、为什么需要 Casbin？传统授权方式的局限性在构建应用程序时，授权 (Authorization) 是一个不可或缺的安全组件，它决定了谁 (Subject) 可以对什么资源 (Object) 执行什么操作 (Action)。传统的授权方式可能面临以下挑战：  逻辑分散：授权规...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/28c936b31173/" title="平衡二叉树 (Balanced Binary Search Tree) 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-06.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-14</div><div class="info-item-2">平衡二叉树 (Balanced Binary Search Tree) 详解</div></div><div class="info-2"><div class="info-item-1"> 平衡二叉树 (Balanced Binary Search Tree, BBST) 是一类特殊的二叉搜索树 (Binary Search Tree, BST)。在标准的二叉搜索树中，如果数据插入顺序不当，可能会导致树变得非常“倾斜”，退化成链表，从而使得查找、插入和删除操作的平均时间复杂度从 $O(\log N)$ 恶化到 $O(N)$。平衡二叉树通过在每次插入或删除操作后，自动调整树的结构，以确保树的高度保持在对数级别，从而保证所有基本操作的时间复杂度始终为 $O(\log N)$。  核心思想：在二叉搜索树的基础上，通过引入“平衡因子”或“颜色”等额外属性，并在每次增删操作后自动进行结构调整（如旋转、变色），来限制树的高度，使其始终保持在对数级别，从而保证所有操作的高效性（O(log N)）。   一、为什么需要平衡二叉树？二叉搜索树的局限性二叉搜索树 (BST) 的核心特性是：  左子树中所有节点的值均小于根节点的值。 右子树中所有节点的值均大于根节点的值。 左右子树也分别是二叉搜索树。  BST 在理想情况下（树形平衡时）具有优秀的性能：  查找、插入、删除 的平均时间...</div></div></div></a><a class="pagination-related" href="/e5ec7f2d37a2/" title="跳表 (Skip List) 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-18.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-28</div><div class="info-item-2">跳表 (Skip List) 详解</div></div><div class="info-2"><div class="info-item-1"> 跳表 (Skip List) 是一种概率性数据结构，由 William Pugh 于 1990 年发明。它是一种用于存储有序元素的数据结构，可以在平均 O(log N) 的时间复杂度内完成搜索、插入和删除操作。跳表的性能与平衡二叉树（如 AVL 树、红黑树）相当，但其实现更为简单，尤其是在并发环境下，它通常比平衡二叉树更容易实现高效的并发控制。跳表通过维护多层链表，并使用随机化方法来决定每个节点的高度，从而实现快速查找。  核心思想：在有序链表的基础上，增加多级索引（多层链表）。通过随机化算法决定每个节点在不同层级中出现的概率，使得大部分搜索可以跳过大量节点，从而达到对数级的查找速度。   一、为什么需要跳表？传统数据结构的局限性在计算机科学中，我们需要高效地存储和检索有序数据。常见的几种数据结构：  有序数组： 优势：查找（二分查找）O(log N)，按顺序遍历 O(N)。 劣势：插入和删除元素需要移动大量元素，时间复杂度 O(N)。   有序链表： 优势：插入和删除元素 O(1) (找到位置后)。 劣势：查找 O(N)，因为只能从头遍历。   平衡二叉搜索树 (如 AVL ...</div></div></div></a><a class="pagination-related" href="/47e333ca4c24/" title="B+ Tree 与 B-Link Tree 深度对比：结构演化、并发锁协议与工业取舍"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-05.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-23</div><div class="info-item-2">B+ Tree 与 B-Link Tree 深度对比：结构演化、并发锁协议与工业取舍</div></div><div class="info-2"><div class="info-item-1"> B-Link Tree 并非与 B+ Tree 并列的异构数据结构，而是 B+ Tree 面向高并发访问的协议级增强变体（Lehman &amp; Yao, 1981）。二者在查询语义、磁盘扇出、单线程渐近复杂度与范围扫描模型上几乎完全等价；真正的分水岭在于——是否允许父子节点的分裂暂时失步（Half-Split），以及由此决定的并发 Latch 生命周期、死锁模型与崩溃恢复机制。  核心洞察：传统 B+ Tree 追求每时每刻严格一致的树形拓扑，代价是在并发修改时必须依赖锁耦合（Latch Coupling）或索引级结构锁（如 SX-Lock）保护父子路径；B-Link Tree 则通过在所有层级引入 high_key 与 right_link，主动接纳瞬态“陈旧父指针”，换取读操作零锁耦合（至多持 1 把 Latch）与无死锁的细粒度并发分裂。    一、关键概念定义 B+ Tree：经典平衡多路搜索树。所有实际记录&#x2F;行指针仅存于叶子节点，内部节点仅存放路由键与子指针，叶子层通过链表串联以支持范围扫描。 B-Link Tree：在 B+ Tree 基础上为每一层的...</div></div></div></a><a class="pagination-related" href="/d7f1b579252c/" title="B+ 树 (B+ Tree) 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-27.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-20</div><div class="info-item-2">B+ 树 (B+ Tree) 详解</div></div><div class="info-2"><div class="info-item-1"> B+ 树 (B+ Tree) 是一种多路搜索树 (M-way Search Tree)，它是 B 树 (B-Tree) 的一种变体，主要用于文件系统和数据库索引。B+ 树通过其独特的结构设计，能够有效减少磁盘 I&#x2F;O 操作次数，并支持高效的范围查询。其核心特点是：所有数据都存储在叶子节点中，并且叶子节点之间通过指针连接形成一个有序链表，而非叶子节点（内部节点）只作为索引，存储键值，用于导航到正确的叶子节点。这使得 B+ 树在处理大量数据时，能够提供稳定且高效的查找、插入和删除性能。  核心思想：将索引和数据分离，所有实际数据存储在叶子节点，并使用多级索引（内部节点）加速查找。叶子节点构成有序链表，便于范围查询。这种结构特别优化了磁盘 I&#x2F;O，因为大部分查询仅涉及少量磁盘块读取，且连续数据存储在磁盘上是连续的。   一、为什么需要 B+ 树？在计算机系统中，数据存储介质通常分为内存和磁盘。内存访问速度快（纳秒级），而磁盘访问速度慢（毫秒级）。当数据量非常大，无法完全加载到内存时，就需要从磁盘读取。传统的二叉搜索树（BST）、AVL 树、红黑树等，虽然在内存中表...</div></div></div></a><a class="pagination-related" href="/119c960514dc/" title="B+树与跳表深度对比：存储布局、复杂度、并发控制与工程选型"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-07.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-29</div><div class="info-item-2">B+树与跳表深度对比：存储布局、复杂度、并发控制与工程选型</div></div><div class="info-2"><div class="info-item-1"> B+树（B+ Tree） 与 跳表（Skip List） 都是工业界最核心的有序键检索与范围扫描数据结构，二者在渐近时间复杂度上同为对数级点查与线性级范围遍历。然而，前者是面向块设备与缓存行优化的确定性平衡多路树，后者是面向内存与高并发优化的概率平衡多层链表。理解二者差异的本质，必须穿透大 $O$ 符号，深入到 存储层次、空间局部性、写放大与并发锁协议。  核心结论：大 $O$ 复杂度上二者等价，但工程表现截然不同——B+树赢在扇出与局部性（磁盘 I&#x2F;O 与现代 CPU 缓存行极度友好），跳表赢在局部修改与无旋转并发（实现极简、无级联分裂、天然适配无锁 CAS 与只追加 MemTable）。    一、关键概念定义 B+Tree（B+树）：一种自平衡多路搜索树。所有实际记录（或主键值&#x2F;行指针）仅存储在叶子节点中，内部节点只存放用于路由的分隔键与子节点指针；全部叶子节点通过双向（或单向）链表串联，支持高效范围扫描。 Skip List（跳表）：由 William Pugh 于 1990 年提出的数据结构。在底层有序链表之上，为每个节点按固定晋升概率 $p$ 独...</div></div></div></a><a class="pagination-related" href="/21a6ae00fb43/" title="哈希表负载因子详解(Load Factor)"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-05.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-03-01</div><div class="info-item-2">哈希表负载因子详解(Load Factor)</div></div><div class="info-2"><div class="info-item-1"> 哈希表 (Hash Table) 是一种高效的数据结构，用于存储键值对 (key-value pairs)，提供快速的查找、插入和删除操作。它的核心思想是利用哈希函数 (Hash Function) 将键映射到数组的某个索引位置。然而，哈希表的性能高度依赖于负载因子 (Load Factor) 的管理，它在空间利用率、查找效率和再哈希 (Resizing&#x2F;Rehashing) 成本之间扮演着关键的平衡角色。  核心思想：负载因子衡量了哈希表的“满”程度，是决定何时以及如何调整哈希表大小的关键指标，直接影响其性能和资源消耗。   一、哈希表简介与冲突在深入了解负载因子之前，我们先回顾哈希表的基本概念和冲突问题。 1.1 哈希表工作原理哈希表使用一个数组（通常称为桶数组或槽数组）来存储数据。当需要插入一个键值对时：  哈希函数：对键进行哈希计算，得到一个哈希值。 取模运算：将哈希值与桶数组的长度取模，得到一个数组索引。 存储：将键值对存储到该索引位置。  1.2 哈希冲突 (Hash Collision)不同的键经过哈希函数计算后，可能会得到相同的哈希值，进而映射到桶数组...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">TeaTang</div><div class="author-info-description"></div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">738</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">274</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/teatang"><i class="fab fa-github"></i><span>GitHub主页</span></a><div class="card-info-social-icons"><a class="social-icon" href="mailto:tea.tang1211@gmail.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">网站更多功能即将上线，敬请期待！</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E5%85%B3%E9%94%AE%E6%A6%82%E5%BF%B5%E5%AE%9A%E4%B9%89"><span class="toc-text">一、关键概念定义</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E4%BC%A0%E7%BB%9F%E5%B9%B6%E5%8F%91-B-Tree-%E7%9A%84%E6%A0%B8%E5%BF%83%E7%93%B6%E9%A2%88"><span class="toc-text">二、传统并发 $B^+$-Tree 的核心瓶颈</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E8%8A%82%E7%82%B9%E5%B8%83%E5%B1%80%E4%B8%8E%E5%BD%A2%E5%BC%8F%E5%8C%96%E4%B8%8D%E5%8F%98%E9%87%8F"><span class="toc-text">三、节点布局与形式化不变量</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-%E5%88%86%E5%B1%82%E7%BB%93%E6%9E%84%E7%A4%BA%E6%84%8F%E5%9B%BE"><span class="toc-text">3.1 分层结构示意图</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-%E5%9B%9B%E6%9D%A1%E6%A0%B8%E5%BF%83%E4%B8%8D%E5%8F%98%E9%87%8F"><span class="toc-text">3.2 四条核心不变量</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-3-high-key-%E8%BE%B9%E7%95%8C%E7%BA%A6%E5%AE%9A%E5%AF%B9%E6%AF%94"><span class="toc-text">3.3 high_key 边界约定对比</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E5%B9%B6%E5%8F%91%E6%93%8D%E4%BD%9C%E5%8D%8F%E8%AE%AE%E4%B8%8E%E6%AD%BB%E9%94%81%E8%87%AA%E7%94%B1%E6%80%A7%E8%AF%81%E6%98%8E"><span class="toc-text">四、并发操作协议与死锁自由性证明</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-Search%EF%BC%88%E9%9B%B6%E9%94%81%E8%80%A6%E5%90%88%E8%AF%BB%E5%8F%96%EF%BC%89"><span class="toc-text">4.1 Search（零锁耦合读取）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-Insert-%E4%B8%8E%E5%B9%B6%E5%8F%91-Half-Split-%E4%BC%A0%E6%92%AD"><span class="toc-text">4.2 Insert 与并发 Half-Split 传播</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-3-%E6%AD%BB%E9%94%81%E8%87%AA%E7%94%B1%E6%80%A7%EF%BC%88Wait-For-Graph-%E6%97%A0%E7%8E%AF%E8%AF%81%E6%98%8E%EF%BC%89"><span class="toc-text">4.3 死锁自由性（Wait-For Graph 无环证明）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-4-%E5%A4%8D%E6%9D%82%E5%BA%A6%E5%88%86%E6%9E%90"><span class="toc-text">4.4 复杂度分析</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81Go-%E8%AF%AD%E8%A8%80%E6%A0%B8%E5%BF%83%E5%AE%9E%E7%8E%B0"><span class="toc-text">五、Go 语言核心实现</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%88%A0%E9%99%A4%E3%80%81%E9%A1%B5%E9%9D%A2%E5%9B%9E%E6%94%B6%E4%B8%8E%E5%B4%A9%E6%BA%83%E6%81%A2%E5%A4%8D"><span class="toc-text">六、删除、页面回收与崩溃恢复</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E6%BC%94%E8%BF%9B%E4%B8%8E%E5%B7%A5%E4%B8%9A%E5%AF%B9%E6%AF%94"><span class="toc-text">七、演进与工业对比</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81%E5%B8%B8%E8%A7%81%E5%B7%A5%E7%A8%8B%E9%99%B7%E9%98%B1%EF%BC%88Pitfalls%EF%BC%89"><span class="toc-text">八、常见工程陷阱（Pitfalls）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B9%9D%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">九、总结</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-11.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"/></a><div class="content"><a class="title" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景">黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景</a><time datetime="2026-11-19T22:24:00.000Z" title="发表于 2026-11-20 06:24:00">2026-11-20</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-26.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Rust GPUI 架构解析与高性能原生 GUI 研发指南"/></a><div class="content"><a class="title" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南">Rust GPUI 架构解析与高性能原生 GUI 研发指南</a><time datetime="2026-10-27T22:24:00.000Z" title="发表于 2026-10-28 06:24:00">2026-10-28</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-18.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"/></a><div class="content"><a class="title" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入">Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入</a><time datetime="2026-10-25T22:24:00.000Z" title="发表于 2026-10-26 06:24:00">2026-10-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-32.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark SQL 核心原理解析与实战操作指南"/></a><div class="content"><a class="title" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南">Apache Spark SQL 核心原理解析与实战操作指南</a><time datetime="2026-10-23T22:24:00.000Z" title="发表于 2026-10-24 06:24:00">2026-10-24</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-05.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark (Scala) 核心接口与算子深度解析"/></a><div class="content"><a class="title" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析">Apache Spark (Scala) 核心接口与算子深度解析</a><time datetime="2026-10-21T22:24:00.000Z" title="发表于 2026-10-22 06:24:00">2026-10-22</time></div></div></div></div></div></div></main><footer id="footer" style="background-image: url(/img/cover/default_cover-09.jpg);"><div class="footer-flex"><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">我的轨迹</div><div class="footer-flex-content"><a href="/archives/2023/" target="_blank" title="🆕 2023">🆕 2023</a><a href="/archives/2024/" target="_blank" title="🆒 2024">🆒 2024</a><a href="/archives/2025/" target="_blank" title="👨‍👩‍👦 2025">👨‍👩‍👦 2025</a><a href="/archives/2026/" target="_blank" title="🆙 2026">🆙 2026</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">维度</div><div class="footer-flex-content"><a href="/categories/" target="_blank" title="📁 分类">📁 分类</a><a href="/tags/" target="_blank" title="🔖 标签">🔖 标签</a><a href="/categories/" target="_blank" title="📽️ 时间线">📽️ 时间线</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">其他</div><div class="footer-flex-content"><a href="/shuoshuo" target="_blank" title="💬 说说">💬 说说</a></div></div></div></div><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2023 - 2026 By TeaTang</span><span class="framework-info"><span class="footer-separator">|</span><span>框架 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://hexo.io">Hexo</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.7.3"></script><script src="/js/main.js?v=5.7.3"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload@19.1.3/dist/lazyload.iife.min.js"></script><div class="js-pjax"><script>(() => {
+  const changeScriptToMath = article => {
+    article.querySelectorAll('script[type^="math/tex"]').forEach(el => {
+      const display = /mode=display/.test(el.type)
+      const node = document.createElement(display ? 'div' : 'span')
+      node.textContent = display
+        ? `$$${el.textContent}$$`
+        : `$${el.textContent}$`
+      el.parentNode.replaceChild(node, el)
+    })
+  }
+
+  const loadMathjax = () => {
+    const article = document.getElementById('article-container')
+    if (!article || article.querySelector('.hbe-container')) return
+    changeScriptToMath(article)
+
+    if (!window.MathJax) {
+      window.MathJax = {
+        loader: {
+          load: [
+            // Four font extension packages (optional)
+            //- '[tex]/bbm',
+            //- '[tex]/bboldx',
+            //- '[tex]/dsfont',
+            '[tex]/mhchem',
+            'ui/lazy'
+          ],
+          paths: {
+            'mathjax-newcm': '[mathjax]/../@mathjax/mathjax-newcm-font',
+
+            //- // Four font extension packages (optional)
+            //- 'mathjax-bbm-extension': '[mathjax]/../@mathjax/mathjax-bbm-font-extension',
+            //- 'mathjax-bboldx-extension': '[mathjax]/../@mathjax/mathjax-bboldx-font-extension',
+            //- 'mathjax-dsfont-extension': '[mathjax]/../@mathjax/mathjax-dsfont-font-extension',
+            'mathjax-mhchem-extension': '[mathjax]/../@mathjax/mathjax-mhchem-font-extension'
+          }
+        },
+        output: {
+          font: 'mathjax-newcm',
+        },
+        tex: {
+          inlineMath: [['$', '$'], ['\\(', '\\)']],
+          tags: 'none',
+          packages: {
+            '[+]': [
+              'mhchem'
+            ]
+          }
+        },
+        chtml: {
+          scale: 1.1
+        },
+        options: {
+          lazyMargin: '200px',
+          enableMenu: true,
+          menuOptions: {
+            settings: {
+              enrich: false  // Turn off Braille and voice narration text automatic generation
+            }
+          },
+        }
+      }
+
+      const script = document.createElement('script')
+      script.src = 'https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-mml-chtml.min.js'
+      script.id = 'MathJax-script'
+      script.async = true
+      document.head.appendChild(script)
+    } else {
+      MathJax.typesetClear()
+      MathJax.typesetPromise([ article ])
+    }
+  }
+
+  btf.addGlobalFn('encrypt', loadMathjax, 'mathjax')
+  if (window.pjax) loadMathjax()
+  else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadMathjax)
+  else loadMathjax()
+})()</script><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}<\/body><\/html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (false) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@12.4.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (theme in value) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const destroyChart = canvas => {
+    const chart = canvas && window.Chart && Chart.getChart(canvas)
+    if (chart) chart.destroy()
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, destroy its chart and remove it to avoid rendering duplicates
+      if (existingCanvas) {
+        destroyChart(existingCanvas)
+        existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Destroy all charts before navigating away to avoid leaks
+  btf.addGlobalFn('pjaxSendOnce', () => {
+    document.querySelectorAll('.chartjs-wrap canvas').forEach(destroyChart)
+  }, 'chartjs')
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/btf.js"></script><script data-pjax src="/self/wordcloud.js"></script><canvas class="fireworks" mobile="false"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/fireworks.min.js"></script><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-ribbon.min.js" size="40" alpha="0.4" zIndex="1000" mobile="false" data-click="ture"></script><script id="canvas_nest" defer="defer" color="0,200,200" opacity="0.7" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js" defer="defer"></script><script>document.addEventListener('DOMContentLoaded', () => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([data-fancybox])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: false,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => {
+      try {
+        fn()
+      } catch (err) {
+        console.debug('Pjax callback failed:', err)
+      }
+    })
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      if (!item.parentNode) return
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || ''
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    const responseURL = e.request && e.request.responseURL
+    if (e.request && e.request.status === 404) {
+      true
+        ? pjax.loadUrl('/404.html')
+        : responseURL && (window.location.href = responseURL)
+    } else if (responseURL) {
+      window.location.href = responseURL
+    }
+  })
+})</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章" type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.7.3"></script></div></div></body></html>

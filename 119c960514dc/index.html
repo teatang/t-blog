@@ -1,0 +1,1182 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>B+树与跳表深度对比：存储布局、复杂度、并发控制与工程选型 | 1024 维度</title><meta name="author" content="TeaTang"><meta name="copyright" content="TeaTang"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="B+树（B+ Tree） 与 跳表（Skip List） 都是工业界最核心的有序键检索与范围扫描数据结构，二者在渐近时间复杂度上同为对数级点查与线性级范围遍历。然而，前者是面向块设备与缓存行优化的确定性平衡多路树，后者是面向内存与高并发优化的概率平衡多层链表。理解二者差异的本质，必须穿透大 $O$ 符号，深入到 存储层次、空间局部性、写放大与并发锁协议。  核心结论：大 $O$ 复杂度上二者等价">
+<meta property="og:type" content="article">
+<meta property="og:title" content="B+树与跳表深度对比：存储布局、复杂度、并发控制与工程选型">
+<meta property="og:url" content="https://blog.tbf1211.xx.kg/119c960514dc/index.html">
+<meta property="og:site_name" content="1024 维度">
+<meta property="og:description" content="B+树（B+ Tree） 与 跳表（Skip List） 都是工业界最核心的有序键检索与范围扫描数据结构，二者在渐近时间复杂度上同为对数级点查与线性级范围遍历。然而，前者是面向块设备与缓存行优化的确定性平衡多路树，后者是面向内存与高并发优化的概率平衡多层链表。理解二者差异的本质，必须穿透大 $O$ 符号，深入到 存储层次、空间局部性、写放大与并发锁协议。  核心结论：大 $O$ 复杂度上二者等价">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-07.jpg">
+<meta property="article:published_time" content="2025-04-28T22:24:00.000Z">
+<meta property="article:modified_time" content="2026-12-26T07:52:29.150Z">
+<meta property="article:author" content="TeaTang">
+<meta property="article:tag" content="算法">
+<meta property="article:tag" content="数据结构">
+<meta property="article:tag" content="2025">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-07.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "B+树与跳表深度对比：存储布局、复杂度、并发控制与工程选型",
+  "url": "https://blog.tbf1211.xx.kg/119c960514dc/",
+  "image": "https://blog.tbf1211.xx.kg/img/cover/default_cover-07.jpg",
+  "datePublished": "2025-04-28T22:24:00.000Z",
+  "dateModified": "2026-12-26T07:52:29.150Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "TeaTang",
+      "url": "https://blog.tbf1211.xx.kg"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon-1.ico"><link rel="canonical" href="https://blog.tbf1211.xx.kg/119c960514dc/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//fonts.googleapis.com" crossorigin=""/><meta name="google-site-verification" content="NdIUXAOVyGnnBhcrip0ksCawbdAzT0hlBZDE9u4jx6k"/><meta name="msvalidate.01" content="567E47D75E8DCF1282B9623AD914701E"/><meta name="baidu-site-verification" content="code-pE5rnuxcfD"/><link rel="stylesheet" href="/css/index.css?v=5.7.3"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const hour = new Date().getHours()
+          const start = 6
+          const end = 7
+          const isNight =
+            start < end
+                ? hour < start || hour >= end
+                : hour >= start || hour < end
+          if (theme === undefined) isNight ? activateDarkMode() : activateLightMode()
+          else theme === 'light' ? activateLightMode() : activateDarkMode()
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Titillium+Web&amp;display=swap" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":false,"top_n_per_article":1,"unescape":false,"pagination":{"enable":true,"hitsPerPage":8},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":400,"highlightFullpage":true,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: true,
+    post: true
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: {"limitCount":150,"languages":{"author":"作者: TeaTang","link":"链接: ","source":"来源: 1024 维度","info":"著作权归作者所有。商业转载请联系作者获得授权，非商业转载请注明出处。"}},
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.1/dist/infinitegrid.min.js',
+    buttonText: '加载更多',
+    errorText: '画廊加载失败'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: true,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'B+树与跳表深度对比：存储布局、复杂度、并发控制与工程选型',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="preconnect" href="https://jsd.012700.xyz"><link href="/self/btf.css" rel="stylesheet"><meta name="generator" content="Hexo 7.3.0"><link rel="alternate" href="/atom.xml" title="1024 维度" type="application/atom+xml">
+</head><body><script>window.__TAG_DATA__={"2023":197,"2024":195,"2025":234,"2026":106,"VLESS":3,"OpenCV":1,"疫苗":3,"心理学":2,"TypeScript":12,"Cron":2,"PHP":8,"Godot":3,"Less":1,"Vercel":4,"AWS":1,"CI/CD":20,"MySQL":4,"游戏技术":1,"Hyper-V":2,"桌面开发":3,"WebGL":4,"RPC":2,"RAID":2,"Server":5,"网络安全":24,"Docker":11,"几何":2,"日志":1,"加密算法":12,"Trojan":1,"音乐":11,"哈希算法":3,"函数式编程":5,"去中心化":13,"代码生成":7,"算法":9,"依赖注入":1,"Redis":4,"开源协议":1,"嵌入式系统":32,"Golang":83,"简谱":3,"Git":11,"goroutine":16,"Netlify":1,"Stylus":1,"英语学习":18,"循环依赖":2,"名著":6,"Promise":6,"Pandas":1,"Lint":4,"Electron":1,"协程":1,"数据结构":18,"电子元件":6,"HTTP":7,"Web影音":5,"信息技术":2,"BaaS":1,"编程范式":14,"反盗版":1,"对称加密":3,"Prometheus":4,"传统医学":2,"FRP":1,"身份认证":4,"AI":53,"KCP":1,"Solr":3,"Shell":5,"编码规范":32,"Python":45,"ESP-IDF":2,"WebAssembly":1,"CSS":9,"API":3,"Arduino":3,"计算机网络":130,"装饰器":1,"网络协议":41,"CMI":1,"XML":1,"macOS":20,"分布式":1,"项目构建":31,"重放攻击":1,"Vue":11,"世纪难题":1,"ETH":4,"SOCKS5":1,"Msfvenom":1,"非对称加密":1,"WebSocket":2,"SQL":1,"负载均衡":2,"哈希表":3,"中间件":10,"Requests":1,"电影":3,"爬虫":2,"P2P":1,"log":1,"Serverless":14,"编程技巧":7,"JVM":2,"Web技术":17,"TLS":5,"DNS":1,"Ubuntu":1,"程序设计":107,"STUN":1,"ORM":6,"提示词":1,"开发框架":1,"gRPC":1,"DHCP":1,"Scala":5,"Vite":2,"Three.js":2,"UDP":3,"TailwindCSS":1,"开发工具":37,"移动开发":5,"医学知识":24,"Gin":1,"大数据":1,"数据监控":5,"AS4837/AS9929":1,"符号语法":4,"VMess":1,"元编程":3,"Markdown":4,"Beautiful Soup":1,"Sass":1,"JavaScript":49,"TCP":2,"硬件编程":32,"AEAD":1,"比特币":1,"向量":14,"Rust":25,"Metasploit":3,"RAG":6,"测试":8,"图像处理":1,"儿童教育":7,"性能优化":2,"Kubernetes":1,"Monorepo":2,"逆向工程":2,"TresJS":1,"HLS":3,"设计模式":2,"代理协议":15,"TanStackQuery":1,"PostCSS":1,"Java":40,"云服务":18,"Pydantic":1,"随机数":2,"编程规范":2,"匹配模式":1,"Next.js":3,"编码解码":2,"Hysteria2":2,"构图":2,"Grafana":3,"防火墙":3,"PostgreSQL":4,"NumPy":2,"编程语法":24,"闭包":4,"异步编程":7,"包管理":8,"产后知识":12,"NAT":1,"OAuth2.0":1,"科学计算":1,"限流算法":1,"内存泄漏":4,"命令行":15,"React":8,"REALITY":1,"指针":1,"数据处理":2,"网络爬虫":2,"LangChain":9,"Cloudflare":3,"lxml":1,"TUIC":1,"消息队列":1,"Web":7,"原型链":1,"Unicode":2,"ANN":5,"Gateway":1,"Flutter":1,"学习技巧":5,"TCP/IP":1,"Axios":1,"区块链":13,"文件系统":4,"游戏开发":5,"模板引擎":2,"GDScript":3,"浏览器扩展":1,"认证":1,"Nginx":2,"帧率":1,"Pinia":2,"容器技术":5,"艺术":11,"进程管理":3,"WebDAV":1,"GUI":1,"数据校验":3,"硬件相关":7,"JDBC":3,"泛型":5,"HTML":7,"NoSQL":1,"Node.js":10,"cache":2,"LLM":33,"乐理":11,"Web3.0":13,"Ai":1,"RTSP":1,"身份验证":1,"NIO":3,"计算机视觉":8,"Shadowsocks":1,"微服务":3,"渗透测试":5,"Makefile":3,"WSL2":1,"数学":4,"网络设备":3,"UUID":2,"Telegram":1,"拥塞控制算法":1,"分布式系统":12,"NAS":6,"单词记忆":18,"ESP32单片机":10,"并发编程":14,"WebView":1,"网络技术":38,"PayFi":2,"Windows":9,"Loki":2,"GC":5,"跨域":1,"数据库":6,"Lean":1,"Linux":26,"硬件协议":6,"网络编程":1,"XPath":1,"C/C++":2,"GitHub":3,"HTTPS":2,"源码分析":1,"HTMX":1,"SQLite":2,"语言版本":6,"前端技术":95,"现代医学":5,"CN2":1,"Spring":2,"代码质量":4,"Prompt":1,"虚拟机":3};</script><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">738</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">274</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg fixed" id="page-header" style="background-image: url(/img/cover/default_cover-07.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">1024 维度</span></a><a class="nav-page-title" href="/"><span class="site-name">B+树与跳表深度对比：存储布局、复杂度、并发控制与工程选型</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">B+树与跳表深度对比：存储布局、复杂度、并发控制与工程选型</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2025-04-28T22:24:00.000Z" title="发表于 2025-04-29 06:24:00">2025-04-29</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E6%95%B0%E6%8D%AE%E7%BB%93%E6%9E%84/">数据结构</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">5204</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>21 分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p><strong>B+树（B+ Tree）</strong> 与 <strong>跳表（Skip List）</strong> 都是工业界最核心的<strong>有序键检索与范围扫描数据结构</strong>，二者在渐近时间复杂度上同为对数级点查与线性级范围遍历。然而，前者是面向<strong>块设备与缓存行优化的确定性平衡多路树</strong>，后者是面向<strong>内存与高并发优化的概率平衡多层链表</strong>。理解二者差异的本质，必须穿透大 $O$ 符号，深入到 <strong>存储层次、空间局部性、写放大与并发锁协议</strong>。</p>
+</blockquote>
+<div class="note info flat"><p>核心结论：大 $O$ 复杂度上二者等价，但工程表现截然不同——<strong>B+树赢在扇出与局部性（磁盘 I&#x2F;O 与现代 CPU 缓存行极度友好）</strong>，<strong>跳表赢在局部修改与无旋转并发（实现极简、无级联分裂、天然适配无锁 CAS 与只追加 MemTable）</strong>。</p>
+</div>
+
+<hr>
+<h2 id="一、关键概念定义"><a href="#一、关键概念定义" class="headerlink" title="一、关键概念定义"></a>一、关键概念定义</h2><ul>
+<li><strong>B+Tree（B+树）</strong>：一种自平衡多路搜索树。所有实际记录（或主键值&#x2F;行指针）仅存储在<strong>叶子节点</strong>中，内部节点只存放用于路由的分隔键与子节点指针；全部叶子节点通过双向（或单向）链表串联，支持高效范围扫描。</li>
+<li><strong>Skip List（跳表）</strong>：由 William Pugh 于 1990 年提出的数据结构。在底层有序链表之上，为每个节点按固定晋升概率 $p$ 独立随机抽取层级高度 $H$，逐层建立“快进索引指针（Forward Pointers）”，以期望 $O(\log N)$ 的复杂度替代严格平衡树旋转。</li>
+<li><strong>Fanout（扇出 &#x2F; 阶数 $M$）</strong>：B+树单个内部节点可容纳的子节点指针数量上限。磁盘页场景下 $M$ 通常可达数百至上千，使亿级数据树高仅 3～4 层。</li>
+<li><strong>Cache Line（缓存行）与空间局部性（Spatial Locality）</strong>：现代 CPU 以缓存行（通常 <strong>64 Byte</strong>）为单位从主存加载数据。连续数组布局一次访存即可带回多个相邻键；分散在堆中的链表节点则极易每次跳指针都触发一次 <strong>Cache Miss</strong>。</li>
+<li><strong>Pointer Chasing（指针追逐）</strong>：在链表&#x2F;树节点间不断解引用堆指针寻找下一节点，前后访存存在数据依赖，导致 CPU 乱序执行流水线与硬件预取器（Hardware Prefetcher）难以发挥作用。</li>
+<li><strong>Deterministic vs Probabilistic Balancing（确定性 vs 概率平衡）</strong>：B+树通过<strong>分裂&#x2F;合并&#x2F;借位</strong>严格保证所有叶子深度完全一致（最坏性能有上界）；跳表依赖<strong>随机高度分布</strong>在期望意义下保持平衡，无需全局或局部重平衡操作。</li>
+<li><strong>Write Amplification（写放大）</strong>：单条逻辑记录写入引发的实际物理字节写入量与逻辑写入量之比。</li>
+</ul>
+<hr>
+<h2 id="二、结构对比"><a href="#二、结构对比" class="headerlink" title="二、结构对比"></a>二、结构对比</h2><div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    
+flowchart LR
+    %% &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D; 样式定义（深色高对比度） &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;
+    classDef rootNode fill:#1e3a8a,stroke:#60a5fa,stroke-width:2px,color:#f8fafc,rx:6,ry:6
+    classDef leafNode fill:#064e3b,stroke:#34d399,stroke-width:1.5px,color:#ecfdf5,rx:4,ry:4
+    classDef slHead fill:#334155,stroke:#94a3b8,stroke-width:1.5px,color:#e2e8f0,rx:4,ry:4
+    classDef slNode fill:#312e81,stroke:#818cf8,stroke-width:1.5px,color:#e0e7ff,rx:4,ry:4
+    classDef slNil fill:#1e293b,stroke:#475569,stroke-width:1px,stroke-dasharray: 3 3,color:#94a3b8,rx:4,ry:4
+
+    %% &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D; B+ 树 &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;
+    subgraph BPlus[&quot;🌳 B+树（多路定长页 + 全叶子双向链表）&quot;]
+        direction TB
+        Root[&quot;内部根节点: [ 20 | 50 ]&lt;br&#x2F;&gt;&lt;span style&#x3D;&#39;font-size:11px;color:#93c5fd&#39;&gt;连续内存 &#x2F; 磁盘页&lt;&#x2F;span&gt;&quot;]:::rootNode
+        
+        subgraph Leaves[&quot;叶子页层（顺序IO &#x2F; 范围查询）&quot;]
+            direction LR
+            I1[&quot;叶子页 1&lt;br&#x2F;&gt;[ 5, 10, 15 ]&quot;]:::leafNode
+            I2[&quot;叶子页 2&lt;br&#x2F;&gt;[ 20, 32, 45 ]&quot;]:::leafNode
+            I3[&quot;叶子页 3&lt;br&#x2F;&gt;[ 50, 68, 90 ]&quot;]:::leafNode
+        end
+
+        Root --&gt; I1
+        Root --&gt; I2
+        Root --&gt; I3
+        I1 &lt;&#x3D;&#x3D;&gt; I2 &lt;&#x3D;&#x3D;&gt; I3
+    end
+
+    %% &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D; 跳表 &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;
+    subgraph SL[&quot;⚡ 跳表（多层有序链表，概率晋升）&quot;]
+        direction TB
+        
+        subgraph L2[&quot;Level 2&quot;]
+            direction LR
+            H2[&quot;HEAD&quot;]:::slHead --&gt; N32_2[&quot;32&quot;]:::slNode --&gt; E2[&quot;NIL&quot;]:::slNil
+        end
+
+        subgraph L1[&quot;Level 1&quot;]
+            direction LR
+            H1[&quot;HEAD&quot;]:::slHead --&gt; N10_1[&quot;10&quot;]:::slNode --&gt; N32_1[&quot;32&quot;]:::slNode --&gt; N68_1[&quot;68&quot;]:::slNode --&gt; E1[&quot;NIL&quot;]:::slNil
+        end
+
+        subgraph L0[&quot;Level 0&quot;]
+            direction LR
+            H0[&quot;HEAD&quot;]:::slHead --&gt; N5[&quot;5&quot;]:::slNode --&gt; N10[&quot;10&quot;]:::slNode --&gt; N20[&quot;20&quot;]:::slNode --&gt; N32[&quot;32&quot;]:::slNode --&gt; N45[&quot;45&quot;]:::slNode --&gt; N50[&quot;50&quot;]:::slNode --&gt; N68[&quot;68&quot;]:::slNode --&gt; N90[&quot;90&quot;]:::slNode --&gt; E0[&quot;NIL&quot;]:::slNil
+        end
+
+        %% 纵向索引指针（虚线表示下降查找）
+        H2 -.-&gt; H1 -.-&gt; H0
+        N32_2 -.-&gt; N32_1 -.-&gt; N32
+        N10_1 -.-&gt; N10
+        N68_1 -.-&gt; N68
+    end
+
+    %% 容器背景样式（半透明深色，融入各种暗色UI背景）
+    style BPlus fill:#0f172a,stroke:#334155,stroke-width:1.5px,color:#f8fafc
+    style Leaves fill:none,stroke:#1e293b,stroke-dasharray: 4 4,color:#6ee7b7
+    style SL fill:#0f172a,stroke:#334155,stroke-width:1.5px,color:#f8fafc
+    style L2 fill:none,stroke:#334155,stroke-dasharray: 3 3,color:#94a3b8
+    style L1 fill:none,stroke:#334155,stroke-dasharray: 3 3,color:#94a3b8
+    style L0 fill:none,stroke:#334155,stroke-dasharray: 3 3,color:#94a3b8
+
+  </pre></div>
+
+<p>从拓扑结构上即可看出两者的根本分野：</p>
+<ul>
+<li><strong>B+树</strong>将多个键<strong>打包进同一个大节点（Page &#x2F; Cache-aligned Block）</strong>，高度极低，节点内通过二分查找定位，层间跳变次数极少；</li>
+<li><strong>跳表</strong>坚持<strong>单键单节点</strong>的轻量化设计，层数较高，通过多层前向指针跨步跳跃，绝不移动或分裂已存在节点。</li>
+</ul>
+<hr>
+<h2 id="三、数学分析与渐近复杂度"><a href="#三、数学分析与渐近复杂度" class="headerlink" title="三、数学分析与渐近复杂度"></a>三、数学分析与渐近复杂度</h2><p>设数据规模为 $N$，查询结果集大小为 $K$：</p>
+<h3 id="3-1-高度与查找复杂度"><a href="#3-1-高度与查找复杂度" class="headerlink" title="3.1 高度与查找复杂度"></a>3.1 高度与查找复杂度</h3><h4 id="B-树（确定性上界）"><a href="#B-树（确定性上界）" class="headerlink" title="B+树（确定性上界）"></a>B+树（确定性上界）</h4><p>设内部节点最大扇出为 $M$、最小填充因子下扇出至少为 $m &#x3D; \lceil M&#x2F;2 \rceil$（根节点至少 2 叉），叶子节点平均容纳 $L$ 条记录，则树高严格满足：<br>$$h_{\text{B+}} &#x3D; \left\lceil \log_{\bar{B}} N \right\rceil \le 1 + \left\lfloor \log_m \frac{N}{L_{\min}} \right\rfloor$$<br>每次点查需访问 $h_{\text{B+}}$ 个节点（<strong>至多 $h_{\text{B+}}$ 次磁盘 I&#x2F;O</strong>），节点内部二分查找耗费约 $\log_2 \bar{B}$ 次 CPU 比较。总 CPU 比较次数为：<br>$$C_{\text{B+}} \approx h_{\text{B+}} \cdot \log_2 \bar{B} &#x3D; \log_2 N$$</p>
+<p><em>量级示例</em>：对于 $N &#x3D; 10^8$ 条记录、16 KB 页（设 $\bar{B} \approx 500$），B+树高仅约 <strong>3 层</strong>；即使单次内存&#x2F;磁盘页加载延迟高昂，也只需读取 3 个页面（且根节点与高层节点几乎常驻内存）。</p>
+<h4 id="跳表（概率期望与尾概率）"><a href="#跳表（概率期望与尾概率）" class="headerlink" title="跳表（概率期望与尾概率）"></a>跳表（概率期望与尾概率）</h4><p>设晋升概率为 $p \in (0, 1)$，基础层为 Level 1，每个节点高度 $H$ 服从几何分布 $P(H &#x3D; k) &#x3D; (1-p)p^{k-1}\ (k \ge 1)$，则：</p>
+<ol>
+<li><strong>单节点期望指针数（层高）</strong>：<br>$$\mathbb{E}[H] &#x3D; \sum_{k&#x3D;1}^{\infty} k(1-p)p^{k-1} &#x3D; \frac{1}{1 - p}$$<ul>
+<li>当 $p &#x3D; 1&#x2F;2$ 时，平均每节点 <strong>2 个</strong>前向指针；</li>
+<li>当 $p &#x3D; 1&#x2F;4$（Redis ZSET 默认配置）时，平均每节点仅 <strong>$4&#x2F;3 \approx 1.33$ 个</strong>前向指针。</li>
+</ul>
+</li>
+<li><strong>最大层高尾概率（Union Bound）</strong>：<br>$$P\left(\max_{1 \le i \le N} H_i &gt; c \log_{1&#x2F;p} N\right) \le N \cdot p^{c \log_{1&#x2F;p} N} &#x3D; N^{1 - c}$$<br>取 $c &#x3D; 3$ 时，对于 $N &#x3D; 10^6$，实际层高超过 $3 \log_{1&#x2F;p} N$ 的概率低于 $10^{-12}$，虽理论最坏为 $O(N)$，但工程上几乎不可观测。</li>
+<li><strong>期望比较次数</strong>：<br>反向回溯查找路径时，每一步向上爬升的概率为 $p$、向左回退的概率为 $1-p$，因此期望跨越总步数约为：<br>$$\mathbb{E}[C_{\text{SL}}] \approx \frac{1}{p} \log_{1&#x2F;p} N &#x3D; \frac{\ln N}{-p \ln p}$$<br>对 $-p \ln p$ 求导可知，当 $p &#x3D; 1&#x2F;e \approx 0.368$ 时期望比较次数取最小值 <strong>$e \ln N \approx 1.884 \log_2 N$</strong>（约 $p &#x3D; 0.5$ 时为 $2 \log_2 N$，$p &#x3D; 0.25$ 时为 $2 \log_2 N$）。</li>
+</ol>
+<h3 id="3-2-空间开销与指针密度"><a href="#3-2-空间开销与指针密度" class="headerlink" title="3.2 空间开销与指针密度"></a>3.2 空间开销与指针密度</h3><table>
+<thead>
+<tr>
+<th align="left">结构</th>
+<th align="left">典型参数</th>
+<th align="left">额外结构指针开销 &#x2F; 元素</th>
+<th align="left">内部碎片</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>B+树</strong></td>
+<td align="left">阶数 $M \gg 1$，平均填充率 $\alpha \approx 0.69$（随机插入稳态理论值 $\ln 2$）</td>
+<td align="left">极低（内部节点指针摊薄至约 $\frac{1}{\alpha M}$ 个&#x2F;记录）</td>
+<td align="left">存在（随机写约 <strong>31%</strong> 页内空闲；顺序写配合 <code>fillfactor</code> 可达 &gt;90%）</td>
+</tr>
+<tr>
+<td align="left"><strong>跳表</strong></td>
+<td align="left">$p &#x3D; 0.5$</td>
+<td align="left">约 <strong>2 个</strong>指针&#x2F;节点（若含反向指针与 <code>span</code> 则更高）</td>
+<td align="left">取决于分配器（独立 <code>malloc</code>&#x2F;GC 节点存在对齐与元信息开销；Arena 分配可大幅缓解）</td>
+</tr>
+<tr>
+<td align="left"><strong>跳表</strong></td>
+<td align="left">$p &#x3D; 0.25$</td>
+<td align="left">约 <strong>1.33 个</strong>指针&#x2F;节点</td>
+<td align="left">同上，且高层指针更稀疏</td>
+</tr>
+</tbody></table>
+<div class="note info flat"><p>注意<strong>随机插入 B+ 树的经典稳态填充率</strong>：在无合并&#x2F;仅分裂模型下，按均分策略分裂的 B+ 树页面平均填充率收敛于 $\ln 2 \approx 69.3%$。因此工业数据库在计算磁盘空间时，不能按 100% 页利用率估算。</p>
+</div>
+
+<hr>
+<h2 id="四、内存布局、CPU-缓存与磁盘-I-O（核心分水岭）"><a href="#四、内存布局、CPU-缓存与磁盘-I-O（核心分水岭）" class="headerlink" title="四、内存布局、CPU 缓存与磁盘 I&#x2F;O（核心分水岭）"></a>四、内存布局、CPU 缓存与磁盘 I&#x2F;O（核心分水岭）</h2><p>跳表与 B+ 树在真实硬件上的性能差异，绝大部分由<strong>节点内存布局</strong>决定。对比两者典型的 Go 语言结构定义即可一目了然：</p>
+<figure class="highlight go"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// B+树节点：连续切片存储键值，单次载入一个 64B 缓存行（或 4KB~16KB 磁盘页）</span></span><br><span class="line"><span class="comment">// 可同时包含多个相邻键，节点内二分查找具备极佳的空间局部性。</span></span><br><span class="line"><span class="keyword">const</span> maxKeys = <span class="number">64</span></span><br><span class="line"></span><br><span class="line"><span class="keyword">type</span> BPlusLeaf <span class="keyword">struct</span> &#123;</span><br><span class="line">	keys [maxKeys]<span class="type">int64</span></span><br><span class="line">	vals [maxKeys]<span class="type">uint64</span></span><br><span class="line">	n    <span class="type">int</span></span><br><span class="line">	next *BPlusLeaf</span><br><span class="line">	prev *BPlusLeaf</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">type</span> BPlusInternal <span class="keyword">struct</span> &#123;</span><br><span class="line">	keys     [maxKeys]<span class="type">int64</span></span><br><span class="line">	children [maxKeys + <span class="number">1</span>]<span class="type">any</span></span><br><span class="line">	n        <span class="type">int</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// 跳表节点：单键对应一个独立堆对象，每层 forward 指针指向分散的堆地址。</span></span><br><span class="line"><span class="comment">// 跨层下降与同层前进都会触发 Pointer Chasing（依赖访存），极易造成 Cache Miss。</span></span><br><span class="line"><span class="keyword">type</span> SkipNode <span class="keyword">struct</span> &#123;</span><br><span class="line">	key     <span class="type">int64</span></span><br><span class="line">	val     <span class="type">uint64</span></span><br><span class="line">	forward []*SkipNode <span class="comment">// 或使用柔性数组 / 固定上限数组避免二次解引用</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<h3 id="4-1-硬件层面的连锁效应"><a href="#4-1-硬件层面的连锁效应" class="headerlink" title="4.1 硬件层面的连锁效应"></a>4.1 硬件层面的连锁效应</h3><table>
+<thead>
+<tr>
+<th align="left">硬件维度</th>
+<th align="left">B+树</th>
+<th align="left">跳表</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>磁盘随机 I&#x2F;O（决定性差距）</strong></td>
+<td align="left">$N&#x3D;10^8$ 时仅需 <strong>3～4 次</strong>随机读页</td>
+<td align="left">沿指针跳转约 <strong>20～30 次</strong>，若每次落盘随机读，延迟高出近 <strong>1 个数量级</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>CPU Cache Line（64B）</strong></td>
+<td align="left">一次缓存加载同时取回多达 8 个 <code>int64</code> 键，<strong>TLB Miss 与 L3 Miss 极少</strong></td>
+<td align="left">每读一个新节点几乎必耗一次独立缓存行加载（即便 <code>key</code> 仅占 8B，其余 56B 可能全被浪费）</td>
+</tr>
+<tr>
+<td align="left"><strong>硬件预取与 SIMD</strong></td>
+<td align="left">叶子页内连续数组支持 CPU 预取与 <strong>SIMD 向量化比较</strong></td>
+<td align="left">链表跳转存在强数据依赖，预取器无法预测下一节点地址</td>
+</tr>
+<tr>
+<td align="left"><strong>GC &#x2F; 内存分配器压力</strong></td>
+<td align="left">大块数组对象数量少（减少 $M$ 倍），Go&#x2F;Java GC 扫描开销低</td>
+<td align="left">百万级键即百万级堆对象，分配器元数据与 GC 标记压力显著增大（C++ 常配合 <strong>Arena</strong> 缓解）</td>
+</tr>
+</tbody></table>
+<p><strong>常见误区纠正</strong>：许多人认为“<strong>磁盘用 B+ 树，内存用跳表</strong>”。事实上，<strong>在现代多核 CPU 纯内存只读&#x2F;读多写少场景中，对齐缓存行的小节点 B+ 树（如节点大小 256B～4KB，如 Google <code>absl::btree_map</code>、Rust <code>BTreeMap</code>）的吞吐与延迟通常显著优于跳表（甚至优于红黑树）</strong>。跳表在内存中真正不可替代的优势在于<strong>并发修改简单、无需移动元素与极低的单写开销</strong>。</p>
+<hr>
+<h2 id="五、范围查询、写入维护与扩展能力"><a href="#五、范围查询、写入维护与扩展能力" class="headerlink" title="五、范围查询、写入维护与扩展能力"></a>五、范围查询、写入维护与扩展能力</h2><h3 id="5-1-范围扫描（Range-Scan：-L-R-）"><a href="#5-1-范围扫描（Range-Scan：-L-R-）" class="headerlink" title="5.1 范围扫描（Range Scan：[L, R]）"></a>5.1 范围扫描（Range Scan：<code>[L, R]</code>）</h3><ul>
+<li><strong>点定位</strong>：两者均为 $O(\log N)$；</li>
+<li><strong>顺序遍历 $K$ 条记录</strong>：复杂度均为 $O(K)$，但<strong>B+树吞吐远高于跳表</strong>——B+树在每个叶子页内是连续数组扫描（满带宽预取），每扫描数百条才切换一次叶子指针；跳表则每前进 1 条记录就必须解引用一次 <code>next</code> 指针。</li>
+</ul>
+<h3 id="5-2-插入、删除与写放大"><a href="#5-2-插入、删除与写放大" class="headerlink" title="5.2 插入、删除与写放大"></a>5.2 插入、删除与写放大</h3><ul>
+<li><strong>B+树</strong>：<ul>
+<li>写入可能触发<strong>页内数组搬移（<code>memmove</code>）<strong>与</strong>节点分裂&#x2F;合并</strong>，极端情况下从叶子一路级联分裂至根节点；</li>
+<li>磁盘引擎中，哪怕只改一个 8 字节字段，也要把整张 4KB&#x2F;16KB 脏页刷回磁盘，配合 WAL 产生较高的<strong>写放大</strong>；</li>
+<li>优点是高批量有序写入（如 Bulk Load）时可顺序填满页面，吞吐极高。</li>
+</ul>
+</li>
+<li><strong>跳表</strong>：<ul>
+<li><strong>纯局部修改</strong>：插入&#x2F;删除仅改写被随机高度选中的前驱节点指针（期望修改 $1&#x2F;(1-p)$ 个指针），<strong>绝不搬移其他键，绝不触发级联重平衡</strong>；</li>
+<li>尾延迟（Tail Latency）非常平滑，不会出现树结构偶发级联分裂导致的抖动。</li>
+</ul>
+</li>
+</ul>
+<h3 id="5-3-按排名查询（Order-Statistics-ZRANK）"><a href="#5-3-按排名查询（Order-Statistics-ZRANK）" class="headerlink" title="5.3 按排名查询（Order Statistics &#x2F; ZRANK）"></a>5.3 按排名查询（Order Statistics &#x2F; <code>ZRANK</code>）</h3><ul>
+<li><strong>跳表天然容易扩展</strong>：Redis 在每个 <code>forward</code> 指针旁增加一个整数 <code>span</code>（跨度，记录跳过多少个 Level-0 节点），即可在 $O(\log N)$ 内完成按排名查找（<code>ZRANGEBYRANK</code> &#x2F; <code>ZRANK</code>），维护代价极低（仅沿搜索路径更新少量指针的 <code>span</code>）。</li>
+<li><strong>B+树也能支持</strong>（通过内部节点维护子树计数），但每次页分裂&#x2F;合并都要跨多层同步重算计数值，在<strong>高并发 Latch 协议下极难维护一致性</strong>，因此主流数据库 B+树索引通常不内建精确 <code>RANK</code>。</li>
+</ul>
+<hr>
+<h2 id="六、并发控制对比"><a href="#六、并发控制对比" class="headerlink" title="六、并发控制对比"></a>六、并发控制对比</h2><table>
+<thead>
+<tr>
+<th align="left">并发维度</th>
+<th align="left">B+树</th>
+<th align="left">跳表</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>传统加锁方案</strong></td>
+<td align="left"><strong>Latch Coupling（锁耦合）</strong>，易在高层热点处串行化</td>
+<td align="left">分段锁或乐观锁校验前驱&#x2F;后继指针</td>
+</tr>
+<tr>
+<td align="left"><strong>进阶高并发方案</strong></td>
+<td align="left"><strong>B-Link Tree</strong>（Lehman-Yao：<code>high_key</code> + <code>right_link</code>，读持 1 锁，写允许 <code>Half-Split</code>）</td>
+<td align="left"><strong>无锁 CAS（Lock-Free）</strong>（如 LevelDB&#x2F;RocksDB <code>InlineSkipList</code>、Java <code>ConcurrentSkipListMap</code>）</td>
+</tr>
+<tr>
+<td align="left"><strong>无锁实现难度</strong></td>
+<td align="left"><strong>极高</strong>（节点分裂与页面合并涉及多键批量搬移，Bw-Tree 虽实现无锁但引入间接映射表开销）</td>
+<td align="left"><strong>较低</strong>（每个节点的连接可按单指针原子 CAS 独立完成）</td>
+</tr>
+<tr>
+<td align="left"><strong>无锁读取安全性</strong></td>
+<td align="left">依赖 Epoch&#x2F;Hazard Pointer 或 MVCC 防止并发读到撕裂页</td>
+<td align="left"><strong>Release-Acquire 内存序</strong>即可实现完全无锁的并发读（Wait-Free Readers）</td>
+</tr>
+</tbody></table>
+<h3 id="并发跳表的关键原子发布顺序"><a href="#并发跳表的关键原子发布顺序" class="headerlink" title="并发跳表的关键原子发布顺序"></a>并发跳表的关键原子发布顺序</h3><p>在无锁（或单写多读）跳表中，插入新节点 <code>x</code> 时必须严格遵守<strong>自底向上连接</strong>的顺序：</p>
+<ol>
+<li>先填好 <code>x</code> 的 <code>key</code>、<code>val</code> 及所有层的初始 <code>next</code> 指针；</li>
+<li>先以 <strong>Release</strong> 语义将 <strong>Level 0</strong> 挂入链表（<code>prev[0].next.Store(x)</code>）；</li>
+<li>再依次挂接 Level 1, Level 2, …, <code>height-1</code>。</li>
+</ol>
+<p>这保证了：<strong>任何并发读者只要能从高层看到 <code>x</code>，<code>x</code> 必定已经完整存在于底层 Level 0 链中</strong>，绝不会出现“高层可见、底层失联”的一致性漏洞。</p>
+<hr>
+<h2 id="七、典型工业系统选型剖析"><a href="#七、典型工业系统选型剖析" class="headerlink" title="七、典型工业系统选型剖析"></a>七、典型工业系统选型剖析</h2><h3 id="7-1-MySQL-InnoDB-PostgreSQL：为什么选-B-树？"><a href="#7-1-MySQL-InnoDB-PostgreSQL：为什么选-B-树？" class="headerlink" title="7.1 MySQL InnoDB &#x2F; PostgreSQL：为什么选 B+树？"></a>7.1 MySQL InnoDB &#x2F; PostgreSQL：为什么选 B+树？</h3><ul>
+<li>数据量远超内存，核心瓶颈是<strong>磁盘随机 I&#x2F;O</strong>；</li>
+<li>8KB&#x2F;16KB 页大小天然与 OS&#x2F;SSD 块对齐，极高扇出把亿级主键查询稳定在 3～4 次读页；</li>
+<li>配合 Buffer Pool、WAL&#x2F;Redo Log 与 B-Link Tree（PostgreSQL <code>nbtree</code>）或乐观锁分裂（InnoDB），能提供强 ACID、高填充率与极快范围扫描。</li>
+</ul>
+<h3 id="7-2-Redis-ZSET（Sorted-Set）：为什么选跳表？"><a href="#7-2-Redis-ZSET（Sorted-Set）：为什么选跳表？" class="headerlink" title="7.2 Redis ZSET（Sorted Set）：为什么选跳表？"></a>7.2 Redis <code>ZSET</code>（Sorted Set）：为什么选跳表？</h3><p>Redis 作者 antirez 给出了著名的三点工程理由：</p>
+<ol>
+<li><strong>实现简单、可读性与可维护性远高于平衡树</strong>（相比红黑树与 B+ 树，代码量少且无复杂旋转&#x2F;分裂边界）；</li>
+<li><strong>范围查询 <code>ZRANGE</code> 同样高效</strong>，且纯内存场景下无需承受磁盘 I&#x2F;O 劣势；</li>
+<li><strong>配合 <code>span</code> 字段极易实现 $O(\log N)$ 的 <code>ZRANK</code> &#x2F; <code>ZREVRANK</code> 排名运算</strong>。</li>
+</ol>
+<p>同时 Redis 选用 <strong>$p &#x3D; 0.25$、<code>maxLevel = 32</code></strong>，既将期望指针数压低到 <strong>1.33 个&#x2F;节点</strong>（显著省内存），又使推荐容量上限达 $4^{32} &#x3D; 2^{64}$ 量级。</p>
+<h3 id="7-3-LevelDB-RocksDB-MemTable：为什么选跳表？"><a href="#7-3-LevelDB-RocksDB-MemTable：为什么选跳表？" class="headerlink" title="7.3 LevelDB &#x2F; RocksDB MemTable：为什么选跳表？"></a>7.3 LevelDB &#x2F; RocksDB MemTable：为什么选跳表？</h3><p>LSM-Tree 将磁盘持久化与内存索引彻底拆解：</p>
+<ul>
+<li>落盘格式是<strong>不可变、顺序构建的 SSTable</strong>（本质是只读有序块索引，类似静态 B+树）；</li>
+<li>内存 <strong>MemTable</strong> 只承接近期增量写入并在满阈值后整个冻结刷盘——此时它需要的是<strong>极低写入抖动、无重平衡&#x2F;无页分裂、单写多读无锁（甚至 <code>allow_concurrent_memtable_write</code> 多写 CAS）以及简易快照迭代</strong>，跳表完美契合。</li>
+</ul>
+<h3 id="7-4-纯内存通用容器（absl-btree-map-Rust-BTreeMap-Java-ConcurrentSkipListMap）"><a href="#7-4-纯内存通用容器（absl-btree-map-Rust-BTreeMap-Java-ConcurrentSkipListMap）" class="headerlink" title="7.4 纯内存通用容器（absl::btree_map &#x2F; Rust BTreeMap &#x2F; Java ConcurrentSkipListMap）"></a>7.4 纯内存通用容器（<code>absl::btree_map</code> &#x2F; Rust <code>BTreeMap</code> &#x2F; Java <code>ConcurrentSkipListMap</code>）</h3><ul>
+<li><strong>单线程 &#x2F; 读多写少 &#x2F; 内存敏感</strong>：优先小节点 <strong>B+树</strong>（缓存行利用率压倒性胜出）；</li>
+<li><strong>高频并发读写 &#x2F; 需要无锁有序 Map</strong>：优先 <strong>跳表</strong>（如 <code>ConcurrentSkipListMap</code>）。</li>
+</ul>
+<hr>
+<h2 id="八、全景对比矩阵"><a href="#八、全景对比矩阵" class="headerlink" title="八、全景对比矩阵"></a>八、全景对比矩阵</h2><table>
+<thead>
+<tr>
+<th align="left">对比维度</th>
+<th align="left">B+树（B+ Tree）</th>
+<th align="left">跳表（Skip List）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>平衡机制</strong></td>
+<td align="left">确定性平衡（分裂 &#x2F; 合并 &#x2F; 借位）</td>
+<td align="left">概率平衡（随机几何分布高度）</td>
+</tr>
+<tr>
+<td align="left"><strong>点查时间复杂度</strong></td>
+<td align="left">最坏 $O(\log_B N)$（确定上界）</td>
+<td align="left">期望 $O(\log_{1&#x2F;p} N)$，极端最坏 $O(N)$</td>
+</tr>
+<tr>
+<td align="left"><strong>范围扫描</strong></td>
+<td align="left">$O(\log_B N + K)$，<strong>页内连续预取极快</strong></td>
+<td align="left">$O(\log_{1&#x2F;p} N + K)$，逐节点指针跳转</td>
+</tr>
+<tr>
+<td align="left"><strong>磁盘 I&#x2F;O 效率</strong></td>
+<td align="left"><strong>极高</strong>（扇出数百上千，3～4 次 I&#x2F;O）</td>
+<td align="left"><strong>极差</strong>（随机跳指针导致大量随机读）</td>
+</tr>
+<tr>
+<td align="left"><strong>CPU 缓存局部性</strong></td>
+<td align="left"><strong>优</strong>（连续数组，缓存行与预取器友好）</td>
+<td align="left"><strong>差</strong>（堆对象分散，Pointer Chasing）</td>
+</tr>
+<tr>
+<td align="left"><strong>写路径特征</strong></td>
+<td align="left">页内搬移 + 偶发级联分裂，写放大较高</td>
+<td align="left">纯局部改写指针，无重平衡抖动</td>
+</tr>
+<tr>
+<td align="left"><strong>内存与分配开销</strong></td>
+<td align="left">对象少，摊薄指针极低，存在约 31% 随机页碎片</td>
+<td align="left">每键一节点，指针开销 $\frac{1}{1-p}$ 个&#x2F;节点，GC&#x2F;malloc 压力较大</td>
+</tr>
+<tr>
+<td align="left"><strong>排名查询（RANK）</strong></td>
+<td align="left">并发下难以维护精确子树计数</td>
+<td align="left">附加 <code>span</code> 字段即可高效支持 $O(\log N)$</td>
+</tr>
+<tr>
+<td align="left"><strong>并发实现复杂度</strong></td>
+<td align="left">较高（需 Latch Coupling 或 B-Link Tree）</td>
+<td align="left"><strong>较低</strong>（天然适配 CAS 无锁与 Release&#x2F;Acquire 读）</td>
+</tr>
+<tr>
+<td align="left"><strong>实现与测试成本</strong></td>
+<td align="left">高（边界、分裂、合并、崩溃恢复复杂）</td>
+<td align="left"><strong>低</strong>（核心代码通常百余行）</td>
+</tr>
+<tr>
+<td align="left"><strong>典型工业代表</strong></td>
+<td align="left">MySQL InnoDB、PostgreSQL、SQLite、Rust <code>BTreeMap</code></td>
+<td align="left">Redis <code>ZSET</code>、RocksDB MemTable、<code>ConcurrentSkipListMap</code></td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="九、工程选型决策指南与常见误区"><a href="#九、工程选型决策指南与常见误区" class="headerlink" title="九、工程选型决策指南与常见误区"></a>九、工程选型决策指南与常见误区</h2><div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    
+flowchart TD
+    %% &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D; 样式定义（与上一张结构图统一） &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;
+    classDef question fill:#1e293b,stroke:#fbbf24,stroke-width:2px,color:#fef3c7
+    classDef bplusRes fill:#064e3b,stroke:#34d399,stroke-width:2px,color:#ecfdf5,rx:6,ry:6
+    classDef slRes fill:#312e81,stroke:#818cf8,stroke-width:2px,color:#e0e7ff,rx:6,ry:6
+
+    %% &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D; 决策节点 &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;
+    Q1{&quot;索引主要驻留在磁盘&lt;br&#x2F;&gt;还是纯内存？&quot;}:::question
+    Q2{&quot;是否要求无锁 &#x2F; 极简高并发写入&lt;br&#x2F;&gt;或频繁按排名查询 (ZRANK)？&quot;}:::question
+    Q3{&quot;核心读写特征？&quot;}:::question
+
+    %% &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D; 结论节点 &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;
+    A1[&quot;选 B+树&lt;br&#x2F;&gt;（或 LSM-Tree + 磁盘 SSTable）&quot;]:::bplusRes
+    A2[&quot;选 跳表&lt;br&#x2F;&gt;（建议搭配 Arena 分配器降碎片）&quot;]:::slRes
+    A3[&quot;选 缓存行对齐的小节点 B+树&lt;br&#x2F;&gt;（节点大小 256B ~ 4KB）&quot;]:::bplusRes
+    A4[&quot;选 跳表&lt;br&#x2F;&gt;（代码简洁、写入尾延迟平滑）&quot;]:::slRes
+
+    %% &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D; 分支连线 &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;
+    Q1 --&gt;|&quot;磁盘 &#x2F; 超内存&quot;| A1
+    Q1 --&gt;|&quot;纯内存&quot;| Q2
+
+    Q2 --&gt;|&quot;是&quot;| A2
+    Q2 --&gt;|&quot;否&quot;| Q3
+
+    Q3 --&gt;|&quot;读多写少 &#x2F; 大规模范围扫&lt;br&#x2F;&gt;&#x2F; 内存敏感&quot;| A3
+    Q3 --&gt;|&quot;快速原型 &#x2F; 仅作增量&lt;br&#x2F;&gt;MemTable 缓冲&quot;| A4
+
+    %% &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D; 弱化连线默认样式，突出关键路径 &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;
+    linkStyle default stroke:#94a3b8,stroke-width:1.5px
+
+  </pre></div>
+
+<div class="note warning flat"><p><strong>五个常见工程误区</strong>：</p>
+<ol>
+<li><strong>“内存场景下跳表一定比 B+树快”</strong>：错误。在现代 CPU 架构下，一次 L3 Cache Miss 耗时数十纳秒、主存访问约百纳秒；小节点 B+树凭借更高的缓存行利用率，在纯内存读取与范围扫描中往往<strong>反超</strong>跳表数倍。</li>
+<li><strong>“跳表比 B+树更省内存”</strong>：未必。虽然跳表没有 31% 的页内预留空间，但每节点独立堆分配的 <code>malloc</code> 头、对齐填充与 $1.33\sim 2$ 个前向指针，在小值类型（如 <code>int64 -&gt; int64</code>）场景下常导致<strong>实际总内存高于高填充率 B+树</strong>。</li>
+<li><strong>“跳表可以通过调大 <code>p</code> 来无限提速”</strong>：错误。$p$ 越接近 $1$，期望层高 $\frac{1}{1-p}$ 急剧膨胀、内存与缓存失效暴增；而期望比较次数在 <strong>$p &#x3D; 1&#x2F;e \approx 0.368$</strong> 处即已达到理论最优，工程上通常取 <code>0.25</code>（省空间）或 <code>0.5</code>（实现简单&#x2F;位运算快）。</li>
+<li><strong>“并发跳表先挂高层再挂底层也没关系”</strong>：致命 Bug。若读者在高层先看见了尚未链入 Level 0 的新节点，就会跳过合法键或破坏有序扫描语义；必须<strong>先完成 Level 0 的 Release 链接，再逐层向上挂接</strong>。</li>
+<li><strong>“只看插入&#x2F;查找而忽略删除后的内存回收”</strong>：在 C&#x2F;C++&#x2F;Rust 的无锁跳表实现中，被逻辑删除的节点可能仍被并发读者持有引用，不能立即 <code>free</code>，必须配合 <strong>Epoch-Based Reclamation &#x2F; Hazard Pointer</strong> 或 Arena 整体冻结释放（RocksDB MemTable 正是用 Arena 整体回收完美规避了该问题）。</li>
+</ol>
+</div>
+
+<hr>
+<h2 id="十、总结"><a href="#十、总结" class="headerlink" title="十、总结"></a>十、总结</h2><p>B+树与跳表的对比，本质上是**“硬件亲和性”与“并发简洁性”的工程权衡**：</p>
+<ul>
+<li>当数据跨入<strong>磁盘&#x2F;超内存</strong>领域，或追求纯内存下的<strong>极限读取、范围扫描吞吐与内存密度</strong>时，B+树的高扇出与连续空间布局拥有不可撼动的结构优势；</li>
+<li>当面临<strong>增量写缓冲（MemTable）、无锁多核并发写入、需要低维护成本实现 <code>RANK</code> 排序集或快速工程落地</strong>时，跳表以极简的指针局部修改与天然的并发友好性成为更优解。</li>
+</ul>
+<p>真正成熟的系统往往<strong>同时使用二者</strong>——例如 RocksDB 在内存中用<strong>跳表</strong>承接高频并发写，刷盘后用**块索引有序结构（类静态 B+树）**最大化磁盘读取效率，各取所长。</p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg">TeaTang</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg/119c960514dc/">https://blog.tbf1211.xx.kg/119c960514dc/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://blog.tbf1211.xx.kg" target="_blank">1024 维度</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E7%AE%97%E6%B3%95/">算法</a><a class="post-meta__tags" href="/tags/%E6%95%B0%E6%8D%AE%E7%BB%93%E6%9E%84/">数据结构</a><a class="post-meta__tags" href="/tags/2025/">2025</a></div><div class="post-share"><div class="social-share" data-image="/img/cover/default_cover-07.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/66853900b34d/" title="提示词模板详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-23.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">提示词模板详解</div></div><div class="info-2"><div class="info-item-1"> 提示词模板 (Prompt Template) 是一种精心设计的结构化文本框架，旨在将人类意图转化为大型语言模型 (LLM) 最能理解和高效执行的指令集。它通过明确角色、设定目标、注入约束、提供上下文和示例，系统性地优化 AI 交互，确保输出的一致性、准确性和高质量。  核心思想：将编程思维应用于提示工程，用模板封装智慧，让 AI 成为可预测、高效率的智能伙伴。 优秀的提示词模板是 AI 时代“代码即文档，文档即代码”理念在人机协作层面的体现。    一、优秀提示词模板的核心特征一个卓越的提示词模板，如同高质量的软件架构，具备以下关键特征：  明确的角色与目标 (Clear Role &amp; Objective)：AI 被赋予清晰的身份（如“首席软件架构师”、“精英提示工程师”）和单义的任务目标。 严谨的硬约束 (Rigorous Hard Constraints)：使用强制性语言（“必须”、“不得”、“禁止”）定义输出格式、内容、行为边界，确保可判定性。 结构化输出规范 (Structured Output Specification)：通过 Markdown、JSON、...</div></div></div></a><a class="pagination-related" href="/195d130ae5a4/" title="Ansible 深度解析"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-17.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">Ansible 深度解析</div></div><div class="info-2"><div class="info-item-1"> Ansible 是一个开源的自动化引擎，用于配置管理 (Configuration Management)、应用部署 (Application Deployment)、任务自动化 (Task Automation) 和编排 (Orchestration)。它以其无代理 (Agentless)、简单易用和人性化的特点而广受欢迎。Ansible 使用标准的 SSH 协议连接到目标机器，并使用 YAML 语法编写自动化任务，使得编写、理解和维护自动化脚本变得直观。  核心思想：Ansible 通过 SSH 远程执行操作，无需在被管理节点上安装任何客户端或代理程序。它采用声明式 YAML 语言描述期望的状态，并确保系统达到该状态，同时保证操作的幂等性。   一、为什么选择 Ansible？传统的服务器管理和应用部署往往涉及大量重复、手工且容易出错的任务。随着 IT 基础设施的规模不断扩大，这种手工操作的弊端日益凸显：  效率低下：手动操作耗时且重复。 易出错：人为失误在重复性任务中难以避免。 配置漂移 (Configuration Drift)：不同服务器的配置可能因手工操作而逐渐不一...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/28c936b31173/" title="平衡二叉树 (Balanced Binary Search Tree) 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-06.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-14</div><div class="info-item-2">平衡二叉树 (Balanced Binary Search Tree) 详解</div></div><div class="info-2"><div class="info-item-1"> 平衡二叉树 (Balanced Binary Search Tree, BBST) 是一类特殊的二叉搜索树 (Binary Search Tree, BST)。在标准的二叉搜索树中，如果数据插入顺序不当，可能会导致树变得非常“倾斜”，退化成链表，从而使得查找、插入和删除操作的平均时间复杂度从 $O(\log N)$ 恶化到 $O(N)$。平衡二叉树通过在每次插入或删除操作后，自动调整树的结构，以确保树的高度保持在对数级别，从而保证所有基本操作的时间复杂度始终为 $O(\log N)$。  核心思想：在二叉搜索树的基础上，通过引入“平衡因子”或“颜色”等额外属性，并在每次增删操作后自动进行结构调整（如旋转、变色），来限制树的高度，使其始终保持在对数级别，从而保证所有操作的高效性（O(log N)）。   一、为什么需要平衡二叉树？二叉搜索树的局限性二叉搜索树 (BST) 的核心特性是：  左子树中所有节点的值均小于根节点的值。 右子树中所有节点的值均大于根节点的值。 左右子树也分别是二叉搜索树。  BST 在理想情况下（树形平衡时）具有优秀的性能：  查找、插入、删除 的平均时间...</div></div></div></a><a class="pagination-related" href="/d7f1b579252c/" title="B+ 树 (B+ Tree) 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-27.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-20</div><div class="info-item-2">B+ 树 (B+ Tree) 详解</div></div><div class="info-2"><div class="info-item-1"> B+ 树 (B+ Tree) 是一种多路搜索树 (M-way Search Tree)，它是 B 树 (B-Tree) 的一种变体，主要用于文件系统和数据库索引。B+ 树通过其独特的结构设计，能够有效减少磁盘 I&#x2F;O 操作次数，并支持高效的范围查询。其核心特点是：所有数据都存储在叶子节点中，并且叶子节点之间通过指针连接形成一个有序链表，而非叶子节点（内部节点）只作为索引，存储键值，用于导航到正确的叶子节点。这使得 B+ 树在处理大量数据时，能够提供稳定且高效的查找、插入和删除性能。  核心思想：将索引和数据分离，所有实际数据存储在叶子节点，并使用多级索引（内部节点）加速查找。叶子节点构成有序链表，便于范围查询。这种结构特别优化了磁盘 I&#x2F;O，因为大部分查询仅涉及少量磁盘块读取，且连续数据存储在磁盘上是连续的。   一、为什么需要 B+ 树？在计算机系统中，数据存储介质通常分为内存和磁盘。内存访问速度快（纳秒级），而磁盘访问速度慢（毫秒级）。当数据量非常大，无法完全加载到内存时，就需要从磁盘读取。传统的二叉搜索树（BST）、AVL 树、红黑树等，虽然在内存中表...</div></div></div></a><a class="pagination-related" href="/47e333ca4c24/" title="B+ Tree 与 B-Link Tree 深度对比：结构演化、并发锁协议与工业取舍"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-05.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-23</div><div class="info-item-2">B+ Tree 与 B-Link Tree 深度对比：结构演化、并发锁协议与工业取舍</div></div><div class="info-2"><div class="info-item-1"> B-Link Tree 并非与 B+ Tree 并列的异构数据结构，而是 B+ Tree 面向高并发访问的协议级增强变体（Lehman &amp; Yao, 1981）。二者在查询语义、磁盘扇出、单线程渐近复杂度与范围扫描模型上几乎完全等价；真正的分水岭在于——是否允许父子节点的分裂暂时失步（Half-Split），以及由此决定的并发 Latch 生命周期、死锁模型与崩溃恢复机制。  核心洞察：传统 B+ Tree 追求每时每刻严格一致的树形拓扑，代价是在并发修改时必须依赖锁耦合（Latch Coupling）或索引级结构锁（如 SX-Lock）保护父子路径；B-Link Tree 则通过在所有层级引入 high_key 与 right_link，主动接纳瞬态“陈旧父指针”，换取读操作零锁耦合（至多持 1 把 Latch）与无死锁的细粒度并发分裂。    一、关键概念定义 B+ Tree：经典平衡多路搜索树。所有实际记录&#x2F;行指针仅存于叶子节点，内部节点仅存放路由键与子指针，叶子层通过链表串联以支持范围扫描。 B-Link Tree：在 B+ Tree 基础上为每一层的...</div></div></div></a><a class="pagination-related" href="/72095de6bac2/" title="B-Link Tree 详解：结构不变量、并发协议与工业级实现"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-09.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-22</div><div class="info-item-2">B-Link Tree 详解：结构不变量、并发协议与工业级实现</div></div><div class="info-2"><div class="info-item-1"> B-Link Tree（B-Link 树） 是由 Philip L. Lehman 与 S. Bing Yao 于 1981 年提出的高并发 $B^+$-Tree 变体（ACM TODS, Efficient Locking for Concurrent Operations on B-Trees）。它通过在树中每一层的每个节点上增加 High Key（高键） 与 Right-Link Pointer（右兄弟指针），将节点分裂的中间态（Half-Split）合法化，从而彻底消除传统并发 $B^+$-Tree 的锁耦合（Lock Coupling &#x2F; Latch Crabbing），使读操作在任意时刻最多仅持有 1 个节点 Latch。  核心设计哲学：用“结构上的瞬态松弛”换取“并发上的极简锁协议”。父节点指针允许短暂滞后于子节点的分裂；任何撞上陈旧下行指针的并发线程，只需依据 high_key 判断越界并沿 right_link 执行 Move-Right 即可无阻塞自愈。    一、关键概念定义 Latch 与 Lock（物理锁 vs 逻辑锁）：Latch 是保护...</div></div></div></a><a class="pagination-related" href="/e5ec7f2d37a2/" title="跳表 (Skip List) 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-18.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-28</div><div class="info-item-2">跳表 (Skip List) 详解</div></div><div class="info-2"><div class="info-item-1"> 跳表 (Skip List) 是一种概率性数据结构，由 William Pugh 于 1990 年发明。它是一种用于存储有序元素的数据结构，可以在平均 O(log N) 的时间复杂度内完成搜索、插入和删除操作。跳表的性能与平衡二叉树（如 AVL 树、红黑树）相当，但其实现更为简单，尤其是在并发环境下，它通常比平衡二叉树更容易实现高效的并发控制。跳表通过维护多层链表，并使用随机化方法来决定每个节点的高度，从而实现快速查找。  核心思想：在有序链表的基础上，增加多级索引（多层链表）。通过随机化算法决定每个节点在不同层级中出现的概率，使得大部分搜索可以跳过大量节点，从而达到对数级的查找速度。   一、为什么需要跳表？传统数据结构的局限性在计算机科学中，我们需要高效地存储和检索有序数据。常见的几种数据结构：  有序数组： 优势：查找（二分查找）O(log N)，按顺序遍历 O(N)。 劣势：插入和删除元素需要移动大量元素，时间复杂度 O(N)。   有序链表： 优势：插入和删除元素 O(1) (找到位置后)。 劣势：查找 O(N)，因为只能从头遍历。   平衡二叉搜索树 (如 AVL ...</div></div></div></a><a class="pagination-related" href="/21a6ae00fb43/" title="哈希表负载因子详解(Load Factor)"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-05.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-03-01</div><div class="info-item-2">哈希表负载因子详解(Load Factor)</div></div><div class="info-2"><div class="info-item-1"> 哈希表 (Hash Table) 是一种高效的数据结构，用于存储键值对 (key-value pairs)，提供快速的查找、插入和删除操作。它的核心思想是利用哈希函数 (Hash Function) 将键映射到数组的某个索引位置。然而，哈希表的性能高度依赖于负载因子 (Load Factor) 的管理，它在空间利用率、查找效率和再哈希 (Resizing&#x2F;Rehashing) 成本之间扮演着关键的平衡角色。  核心思想：负载因子衡量了哈希表的“满”程度，是决定何时以及如何调整哈希表大小的关键指标，直接影响其性能和资源消耗。   一、哈希表简介与冲突在深入了解负载因子之前，我们先回顾哈希表的基本概念和冲突问题。 1.1 哈希表工作原理哈希表使用一个数组（通常称为桶数组或槽数组）来存储数据。当需要插入一个键值对时：  哈希函数：对键进行哈希计算，得到一个哈希值。 取模运算：将哈希值与桶数组的长度取模，得到一个数组索引。 存储：将键值对存储到该索引位置。  1.2 哈希冲突 (Hash Collision)不同的键经过哈希函数计算后，可能会得到相同的哈希值，进而映射到桶数组...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">TeaTang</div><div class="author-info-description"></div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">738</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">274</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/teatang"><i class="fab fa-github"></i><span>GitHub主页</span></a><div class="card-info-social-icons"><a class="social-icon" href="mailto:tea.tang1211@gmail.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">网站更多功能即将上线，敬请期待！</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E5%85%B3%E9%94%AE%E6%A6%82%E5%BF%B5%E5%AE%9A%E4%B9%89"><span class="toc-text">一、关键概念定义</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E7%BB%93%E6%9E%84%E5%AF%B9%E6%AF%94"><span class="toc-text">二、结构对比</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E6%95%B0%E5%AD%A6%E5%88%86%E6%9E%90%E4%B8%8E%E6%B8%90%E8%BF%91%E5%A4%8D%E6%9D%82%E5%BA%A6"><span class="toc-text">三、数学分析与渐近复杂度</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-%E9%AB%98%E5%BA%A6%E4%B8%8E%E6%9F%A5%E6%89%BE%E5%A4%8D%E6%9D%82%E5%BA%A6"><span class="toc-text">3.1 高度与查找复杂度</span></a><ol class="toc-child"><li class="toc-item toc-level-4"><a class="toc-link" href="#B-%E6%A0%91%EF%BC%88%E7%A1%AE%E5%AE%9A%E6%80%A7%E4%B8%8A%E7%95%8C%EF%BC%89"><span class="toc-text">B+树（确定性上界）</span></a></li><li class="toc-item toc-level-4"><a class="toc-link" href="#%E8%B7%B3%E8%A1%A8%EF%BC%88%E6%A6%82%E7%8E%87%E6%9C%9F%E6%9C%9B%E4%B8%8E%E5%B0%BE%E6%A6%82%E7%8E%87%EF%BC%89"><span class="toc-text">跳表（概率期望与尾概率）</span></a></li></ol></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-%E7%A9%BA%E9%97%B4%E5%BC%80%E9%94%80%E4%B8%8E%E6%8C%87%E9%92%88%E5%AF%86%E5%BA%A6"><span class="toc-text">3.2 空间开销与指针密度</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E5%86%85%E5%AD%98%E5%B8%83%E5%B1%80%E3%80%81CPU-%E7%BC%93%E5%AD%98%E4%B8%8E%E7%A3%81%E7%9B%98-I-O%EF%BC%88%E6%A0%B8%E5%BF%83%E5%88%86%E6%B0%B4%E5%B2%AD%EF%BC%89"><span class="toc-text">四、内存布局、CPU 缓存与磁盘 I&#x2F;O（核心分水岭）</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-%E7%A1%AC%E4%BB%B6%E5%B1%82%E9%9D%A2%E7%9A%84%E8%BF%9E%E9%94%81%E6%95%88%E5%BA%94"><span class="toc-text">4.1 硬件层面的连锁效应</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E8%8C%83%E5%9B%B4%E6%9F%A5%E8%AF%A2%E3%80%81%E5%86%99%E5%85%A5%E7%BB%B4%E6%8A%A4%E4%B8%8E%E6%89%A9%E5%B1%95%E8%83%BD%E5%8A%9B"><span class="toc-text">五、范围查询、写入维护与扩展能力</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-%E8%8C%83%E5%9B%B4%E6%89%AB%E6%8F%8F%EF%BC%88Range-Scan%EF%BC%9A-L-R-%EF%BC%89"><span class="toc-text">5.1 范围扫描（Range Scan：[L, R]）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-%E6%8F%92%E5%85%A5%E3%80%81%E5%88%A0%E9%99%A4%E4%B8%8E%E5%86%99%E6%94%BE%E5%A4%A7"><span class="toc-text">5.2 插入、删除与写放大</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-%E6%8C%89%E6%8E%92%E5%90%8D%E6%9F%A5%E8%AF%A2%EF%BC%88Order-Statistics-ZRANK%EF%BC%89"><span class="toc-text">5.3 按排名查询（Order Statistics &#x2F; ZRANK）</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%B9%B6%E5%8F%91%E6%8E%A7%E5%88%B6%E5%AF%B9%E6%AF%94"><span class="toc-text">六、并发控制对比</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%B9%B6%E5%8F%91%E8%B7%B3%E8%A1%A8%E7%9A%84%E5%85%B3%E9%94%AE%E5%8E%9F%E5%AD%90%E5%8F%91%E5%B8%83%E9%A1%BA%E5%BA%8F"><span class="toc-text">并发跳表的关键原子发布顺序</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E5%85%B8%E5%9E%8B%E5%B7%A5%E4%B8%9A%E7%B3%BB%E7%BB%9F%E9%80%89%E5%9E%8B%E5%89%96%E6%9E%90"><span class="toc-text">七、典型工业系统选型剖析</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#7-1-MySQL-InnoDB-PostgreSQL%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88%E9%80%89-B-%E6%A0%91%EF%BC%9F"><span class="toc-text">7.1 MySQL InnoDB &#x2F; PostgreSQL：为什么选 B+树？</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-2-Redis-ZSET%EF%BC%88Sorted-Set%EF%BC%89%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88%E9%80%89%E8%B7%B3%E8%A1%A8%EF%BC%9F"><span class="toc-text">7.2 Redis ZSET（Sorted Set）：为什么选跳表？</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-3-LevelDB-RocksDB-MemTable%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88%E9%80%89%E8%B7%B3%E8%A1%A8%EF%BC%9F"><span class="toc-text">7.3 LevelDB &#x2F; RocksDB MemTable：为什么选跳表？</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-4-%E7%BA%AF%E5%86%85%E5%AD%98%E9%80%9A%E7%94%A8%E5%AE%B9%E5%99%A8%EF%BC%88absl-btree-map-Rust-BTreeMap-Java-ConcurrentSkipListMap%EF%BC%89"><span class="toc-text">7.4 纯内存通用容器（absl::btree_map &#x2F; Rust BTreeMap &#x2F; Java ConcurrentSkipListMap）</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81%E5%85%A8%E6%99%AF%E5%AF%B9%E6%AF%94%E7%9F%A9%E9%98%B5"><span class="toc-text">八、全景对比矩阵</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B9%9D%E3%80%81%E5%B7%A5%E7%A8%8B%E9%80%89%E5%9E%8B%E5%86%B3%E7%AD%96%E6%8C%87%E5%8D%97%E4%B8%8E%E5%B8%B8%E8%A7%81%E8%AF%AF%E5%8C%BA"><span class="toc-text">九、工程选型决策指南与常见误区</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8D%81%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">十、总结</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-11.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"/></a><div class="content"><a class="title" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景">黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景</a><time datetime="2026-11-19T22:24:00.000Z" title="发表于 2026-11-20 06:24:00">2026-11-20</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-26.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Rust GPUI 架构解析与高性能原生 GUI 研发指南"/></a><div class="content"><a class="title" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南">Rust GPUI 架构解析与高性能原生 GUI 研发指南</a><time datetime="2026-10-27T22:24:00.000Z" title="发表于 2026-10-28 06:24:00">2026-10-28</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-18.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"/></a><div class="content"><a class="title" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入">Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入</a><time datetime="2026-10-25T22:24:00.000Z" title="发表于 2026-10-26 06:24:00">2026-10-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-32.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark SQL 核心原理解析与实战操作指南"/></a><div class="content"><a class="title" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南">Apache Spark SQL 核心原理解析与实战操作指南</a><time datetime="2026-10-23T22:24:00.000Z" title="发表于 2026-10-24 06:24:00">2026-10-24</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-05.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark (Scala) 核心接口与算子深度解析"/></a><div class="content"><a class="title" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析">Apache Spark (Scala) 核心接口与算子深度解析</a><time datetime="2026-10-21T22:24:00.000Z" title="发表于 2026-10-22 06:24:00">2026-10-22</time></div></div></div></div></div></div></main><footer id="footer" style="background-image: url(/img/cover/default_cover-07.jpg);"><div class="footer-flex"><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">我的轨迹</div><div class="footer-flex-content"><a href="/archives/2023/" target="_blank" title="🆕 2023">🆕 2023</a><a href="/archives/2024/" target="_blank" title="🆒 2024">🆒 2024</a><a href="/archives/2025/" target="_blank" title="👨‍👩‍👦 2025">👨‍👩‍👦 2025</a><a href="/archives/2026/" target="_blank" title="🆙 2026">🆙 2026</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">维度</div><div class="footer-flex-content"><a href="/categories/" target="_blank" title="📁 分类">📁 分类</a><a href="/tags/" target="_blank" title="🔖 标签">🔖 标签</a><a href="/categories/" target="_blank" title="📽️ 时间线">📽️ 时间线</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">其他</div><div class="footer-flex-content"><a href="/shuoshuo" target="_blank" title="💬 说说">💬 说说</a></div></div></div></div><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2023 - 2026 By TeaTang</span><span class="framework-info"><span class="footer-separator">|</span><span>框架 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://hexo.io">Hexo</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.7.3"></script><script src="/js/main.js?v=5.7.3"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload@19.1.3/dist/lazyload.iife.min.js"></script><div class="js-pjax"><script>(() => {
+  const changeScriptToMath = article => {
+    article.querySelectorAll('script[type^="math/tex"]').forEach(el => {
+      const display = /mode=display/.test(el.type)
+      const node = document.createElement(display ? 'div' : 'span')
+      node.textContent = display
+        ? `$$${el.textContent}$$`
+        : `$${el.textContent}$`
+      el.parentNode.replaceChild(node, el)
+    })
+  }
+
+  const loadMathjax = () => {
+    const article = document.getElementById('article-container')
+    if (!article || article.querySelector('.hbe-container')) return
+    changeScriptToMath(article)
+
+    if (!window.MathJax) {
+      window.MathJax = {
+        loader: {
+          load: [
+            // Four font extension packages (optional)
+            //- '[tex]/bbm',
+            //- '[tex]/bboldx',
+            //- '[tex]/dsfont',
+            '[tex]/mhchem',
+            'ui/lazy'
+          ],
+          paths: {
+            'mathjax-newcm': '[mathjax]/../@mathjax/mathjax-newcm-font',
+
+            //- // Four font extension packages (optional)
+            //- 'mathjax-bbm-extension': '[mathjax]/../@mathjax/mathjax-bbm-font-extension',
+            //- 'mathjax-bboldx-extension': '[mathjax]/../@mathjax/mathjax-bboldx-font-extension',
+            //- 'mathjax-dsfont-extension': '[mathjax]/../@mathjax/mathjax-dsfont-font-extension',
+            'mathjax-mhchem-extension': '[mathjax]/../@mathjax/mathjax-mhchem-font-extension'
+          }
+        },
+        output: {
+          font: 'mathjax-newcm',
+        },
+        tex: {
+          inlineMath: [['$', '$'], ['\\(', '\\)']],
+          tags: 'none',
+          packages: {
+            '[+]': [
+              'mhchem'
+            ]
+          }
+        },
+        chtml: {
+          scale: 1.1
+        },
+        options: {
+          lazyMargin: '200px',
+          enableMenu: true,
+          menuOptions: {
+            settings: {
+              enrich: false  // Turn off Braille and voice narration text automatic generation
+            }
+          },
+        }
+      }
+
+      const script = document.createElement('script')
+      script.src = 'https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-mml-chtml.min.js'
+      script.id = 'MathJax-script'
+      script.async = true
+      document.head.appendChild(script)
+    } else {
+      MathJax.typesetClear()
+      MathJax.typesetPromise([ article ])
+    }
+  }
+
+  btf.addGlobalFn('encrypt', loadMathjax, 'mathjax')
+  if (window.pjax) loadMathjax()
+  else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadMathjax)
+  else loadMathjax()
+})()</script><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}<\/body><\/html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (false) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@12.4.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (theme in value) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const destroyChart = canvas => {
+    const chart = canvas && window.Chart && Chart.getChart(canvas)
+    if (chart) chart.destroy()
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, destroy its chart and remove it to avoid rendering duplicates
+      if (existingCanvas) {
+        destroyChart(existingCanvas)
+        existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Destroy all charts before navigating away to avoid leaks
+  btf.addGlobalFn('pjaxSendOnce', () => {
+    document.querySelectorAll('.chartjs-wrap canvas').forEach(destroyChart)
+  }, 'chartjs')
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/btf.js"></script><script data-pjax src="/self/wordcloud.js"></script><canvas class="fireworks" mobile="false"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/fireworks.min.js"></script><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-ribbon.min.js" size="40" alpha="0.4" zIndex="1000" mobile="false" data-click="ture"></script><script id="canvas_nest" defer="defer" color="0,200,200" opacity="0.7" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js" defer="defer"></script><script>document.addEventListener('DOMContentLoaded', () => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([data-fancybox])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: false,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => {
+      try {
+        fn()
+      } catch (err) {
+        console.debug('Pjax callback failed:', err)
+      }
+    })
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      if (!item.parentNode) return
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || ''
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    const responseURL = e.request && e.request.responseURL
+    if (e.request && e.request.status === 404) {
+      true
+        ? pjax.loadUrl('/404.html')
+        : responseURL && (window.location.href = responseURL)
+    } else if (responseURL) {
+      window.location.href = responseURL
+    }
+  })
+})</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章" type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.7.3"></script></div></div></body></html>

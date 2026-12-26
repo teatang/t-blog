@@ -1,0 +1,1043 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>WAL（Write-Ahead Logging）机制详解：不变量、ARIES 恢复与工业实践 | 1024 维度</title><meta name="author" content="TeaTang"><meta name="copyright" content="TeaTang"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="WAL（Write-Ahead Logging，预写式日志） 是现代数据库管理系统与分布式存储引擎（如 PostgreSQL、MySQL InnoDB、SQLite、RocksDB、etcd）实现事务 原子性（Atomicity） 与 持久性（Durability） 的核心机制。其核心准则极其简洁：在对数据页本身执行任何持久化修改之前，必须先将描述该修改的日志记录追加写入并持久化（fsync）到">
+<meta property="og:type" content="article">
+<meta property="og:title" content="WAL（Write-Ahead Logging）机制详解：不变量、ARIES 恢复与工业实践">
+<meta property="og:url" content="https://blog.tbf1211.xx.kg/aa48f71e568b/index.html">
+<meta property="og:site_name" content="1024 维度">
+<meta property="og:description" content="WAL（Write-Ahead Logging，预写式日志） 是现代数据库管理系统与分布式存储引擎（如 PostgreSQL、MySQL InnoDB、SQLite、RocksDB、etcd）实现事务 原子性（Atomicity） 与 持久性（Durability） 的核心机制。其核心准则极其简洁：在对数据页本身执行任何持久化修改之前，必须先将描述该修改的日志记录追加写入并持久化（fsync）到">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-13.jpg">
+<meta property="article:published_time" content="2026-07-24T22:24:00.000Z">
+<meta property="article:modified_time" content="2026-12-26T07:52:29.172Z">
+<meta property="article:author" content="TeaTang">
+<meta property="article:tag" content="开发工具">
+<meta property="article:tag" content="2026">
+<meta property="article:tag" content="日志">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-13.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "WAL（Write-Ahead Logging）机制详解：不变量、ARIES 恢复与工业实践",
+  "url": "https://blog.tbf1211.xx.kg/aa48f71e568b/",
+  "image": "https://blog.tbf1211.xx.kg/img/cover/default_cover-13.jpg",
+  "datePublished": "2026-07-24T22:24:00.000Z",
+  "dateModified": "2026-12-26T07:52:29.172Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "TeaTang",
+      "url": "https://blog.tbf1211.xx.kg"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon-1.ico"><link rel="canonical" href="https://blog.tbf1211.xx.kg/aa48f71e568b/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//fonts.googleapis.com" crossorigin=""/><meta name="google-site-verification" content="NdIUXAOVyGnnBhcrip0ksCawbdAzT0hlBZDE9u4jx6k"/><meta name="msvalidate.01" content="567E47D75E8DCF1282B9623AD914701E"/><meta name="baidu-site-verification" content="code-pE5rnuxcfD"/><link rel="stylesheet" href="/css/index.css?v=5.7.3"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const hour = new Date().getHours()
+          const start = 6
+          const end = 7
+          const isNight =
+            start < end
+                ? hour < start || hour >= end
+                : hour >= start || hour < end
+          if (theme === undefined) isNight ? activateDarkMode() : activateLightMode()
+          else theme === 'light' ? activateLightMode() : activateDarkMode()
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Titillium+Web&amp;display=swap" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":false,"top_n_per_article":1,"unescape":false,"pagination":{"enable":true,"hitsPerPage":8},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":400,"highlightFullpage":true,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: true,
+    post: true
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: {"limitCount":150,"languages":{"author":"作者: TeaTang","link":"链接: ","source":"来源: 1024 维度","info":"著作权归作者所有。商业转载请联系作者获得授权，非商业转载请注明出处。"}},
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.1/dist/infinitegrid.min.js',
+    buttonText: '加载更多',
+    errorText: '画廊加载失败'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: true,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'WAL（Write-Ahead Logging）机制详解：不变量、ARIES 恢复与工业实践',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="preconnect" href="https://jsd.012700.xyz"><link href="/self/btf.css" rel="stylesheet"><meta name="generator" content="Hexo 7.3.0"><link rel="alternate" href="/atom.xml" title="1024 维度" type="application/atom+xml">
+</head><body><script>window.__TAG_DATA__={"2023":197,"2024":195,"2025":234,"2026":106,"VLESS":3,"OpenCV":1,"疫苗":3,"心理学":2,"TypeScript":12,"Cron":2,"PHP":8,"Godot":3,"Less":1,"Vercel":4,"AWS":1,"CI/CD":20,"MySQL":4,"游戏技术":1,"Hyper-V":2,"桌面开发":3,"WebGL":4,"RPC":2,"RAID":2,"Server":5,"网络安全":24,"Docker":11,"几何":2,"日志":1,"加密算法":12,"Trojan":1,"音乐":11,"哈希算法":3,"函数式编程":5,"去中心化":13,"代码生成":7,"算法":9,"依赖注入":1,"Redis":4,"开源协议":1,"嵌入式系统":32,"Golang":83,"简谱":3,"Git":11,"goroutine":16,"Netlify":1,"Stylus":1,"英语学习":18,"循环依赖":2,"名著":6,"Promise":6,"Pandas":1,"Lint":4,"Electron":1,"协程":1,"数据结构":18,"电子元件":6,"HTTP":7,"Web影音":5,"信息技术":2,"BaaS":1,"编程范式":14,"反盗版":1,"对称加密":3,"Prometheus":4,"传统医学":2,"FRP":1,"身份认证":4,"AI":53,"KCP":1,"Solr":3,"Shell":5,"编码规范":32,"Python":45,"ESP-IDF":2,"WebAssembly":1,"CSS":9,"API":3,"Arduino":3,"计算机网络":130,"装饰器":1,"网络协议":41,"CMI":1,"XML":1,"macOS":20,"分布式":1,"项目构建":31,"重放攻击":1,"Vue":11,"世纪难题":1,"ETH":4,"SOCKS5":1,"Msfvenom":1,"非对称加密":1,"WebSocket":2,"SQL":1,"负载均衡":2,"哈希表":3,"中间件":10,"Requests":1,"电影":3,"爬虫":2,"P2P":1,"log":1,"Serverless":14,"编程技巧":7,"JVM":2,"Web技术":17,"TLS":5,"DNS":1,"Ubuntu":1,"程序设计":107,"STUN":1,"ORM":6,"提示词":1,"开发框架":1,"gRPC":1,"DHCP":1,"Scala":5,"Vite":2,"Three.js":2,"UDP":3,"TailwindCSS":1,"开发工具":37,"移动开发":5,"医学知识":24,"Gin":1,"大数据":1,"数据监控":5,"AS4837/AS9929":1,"符号语法":4,"VMess":1,"元编程":3,"Markdown":4,"Beautiful Soup":1,"Sass":1,"JavaScript":49,"TCP":2,"硬件编程":32,"AEAD":1,"比特币":1,"向量":14,"Rust":25,"Metasploit":3,"RAG":6,"测试":8,"图像处理":1,"儿童教育":7,"性能优化":2,"Kubernetes":1,"Monorepo":2,"逆向工程":2,"TresJS":1,"HLS":3,"设计模式":2,"代理协议":15,"TanStackQuery":1,"PostCSS":1,"Java":40,"云服务":18,"Pydantic":1,"随机数":2,"编程规范":2,"匹配模式":1,"Next.js":3,"编码解码":2,"Hysteria2":2,"构图":2,"Grafana":3,"防火墙":3,"PostgreSQL":4,"NumPy":2,"编程语法":24,"闭包":4,"异步编程":7,"包管理":8,"产后知识":12,"NAT":1,"OAuth2.0":1,"科学计算":1,"限流算法":1,"内存泄漏":4,"命令行":15,"React":8,"REALITY":1,"指针":1,"数据处理":2,"网络爬虫":2,"LangChain":9,"Cloudflare":3,"lxml":1,"TUIC":1,"消息队列":1,"Web":7,"原型链":1,"Unicode":2,"ANN":5,"Gateway":1,"Flutter":1,"学习技巧":5,"TCP/IP":1,"Axios":1,"区块链":13,"文件系统":4,"游戏开发":5,"模板引擎":2,"GDScript":3,"浏览器扩展":1,"认证":1,"Nginx":2,"帧率":1,"Pinia":2,"容器技术":5,"艺术":11,"进程管理":3,"WebDAV":1,"GUI":1,"数据校验":3,"硬件相关":7,"JDBC":3,"泛型":5,"HTML":7,"NoSQL":1,"Node.js":10,"cache":2,"LLM":33,"乐理":11,"Web3.0":13,"Ai":1,"RTSP":1,"身份验证":1,"NIO":3,"计算机视觉":8,"Shadowsocks":1,"微服务":3,"渗透测试":5,"Makefile":3,"WSL2":1,"数学":4,"网络设备":3,"UUID":2,"Telegram":1,"拥塞控制算法":1,"分布式系统":12,"NAS":6,"单词记忆":18,"ESP32单片机":10,"并发编程":14,"WebView":1,"网络技术":38,"PayFi":2,"Windows":9,"Loki":2,"GC":5,"跨域":1,"数据库":6,"Lean":1,"Linux":26,"硬件协议":6,"网络编程":1,"XPath":1,"C/C++":2,"GitHub":3,"HTTPS":2,"源码分析":1,"HTMX":1,"SQLite":2,"语言版本":6,"前端技术":95,"现代医学":5,"CN2":1,"Spring":2,"代码质量":4,"Prompt":1,"虚拟机":3};</script><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">738</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">274</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg fixed" id="page-header" style="background-image: url(/img/cover/default_cover-13.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">1024 维度</span></a><a class="nav-page-title" href="/"><span class="site-name">WAL（Write-Ahead Logging）机制详解：不变量、ARIES 恢复与工业实践</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">WAL（Write-Ahead Logging）机制详解：不变量、ARIES 恢复与工业实践</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-07-24T22:24:00.000Z" title="发表于 2026-07-25 06:24:00">2026-07-25</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E5%BC%80%E5%8F%91%E5%B7%A5%E5%85%B7/">开发工具</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E5%BC%80%E5%8F%91%E5%B7%A5%E5%85%B7/%E6%97%A5%E5%BF%97/">日志</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">4905</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>21 分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p><strong>WAL（Write-Ahead Logging，预写式日志）</strong> 是现代数据库管理系统与分布式存储引擎（如 PostgreSQL、MySQL InnoDB、SQLite、RocksDB、etcd）实现事务 <strong>原子性（Atomicity）</strong> 与 <strong>持久性（Durability）</strong> 的核心机制。其核心准则极其简洁：<strong>在对数据页本身执行任何持久化修改之前，必须先将描述该修改的日志记录追加写入并持久化（<code>fsync</code>）到磁盘上的顺序日志文件中。</strong></p>
+</blockquote>
+<div class="note info flat"><p>核心洞察：WAL 同时解决了存储引擎的两大根本矛盾——</p>
+<ol>
+<li><strong>性能矛盾</strong>：将提交路径上的大量<strong>随机数据页写（Random I&#x2F;O）</strong>，转化为单一日志文件的<strong>顺序追加写（Sequential Append-only I&#x2F;O）</strong>，使脏页得以在后台批量延迟刷盘；</li>
+<li><strong>可靠性矛盾</strong>：借助持久化日志流与幂等重放&#x2F;回滚协议，在进程崩溃、断电等任意时刻恢复至<strong>已提交事务全生效、未提交事务全消除</strong>的一致状态。</li>
+</ol>
+</div>
+
+<hr>
+<h2 id="一、关键概念定义"><a href="#一、关键概念定义" class="headerlink" title="一、关键概念定义"></a>一、关键概念定义</h2><ul>
+<li><strong>LSN（Log Sequence Number，日志序列号）</strong>：全局单调递增的整数（通常为 64 位无符号整数），唯一标识一条日志记录。在 PostgreSQL &#x2F; InnoDB 中，LSN 直接对应日志流中的<strong>物理字节偏移量</strong>，天然支持顺序比较与快速文件寻址。</li>
+<li><strong>PageLSN</strong>：存储在每个数据页页头（Page Header）中的 LSN，记录<strong>最近一次修改该数据页的日志记录的 LSN</strong>。它是崩溃恢复阶段判断“某条日志是否已落盘至该数据页”以及保障重放幂等性的关键水位线。</li>
+<li><strong>FlushedLSN（已刷盘日志水位）</strong>：已通过 <code>fsync</code> &#x2F; <code>fdatasync</code> 确认落盘到非易失性存储（SSD&#x2F;HDD）的最大连续 LSN。</li>
+<li><strong>Buffer Pool 与 Dirty Page（脏页）</strong>：内存中的数据页缓存池；已在内存修改但尚未写回主数据文件的页称为脏页。</li>
+<li><strong>Steal &#x2F; No-Steal 策略</strong>：决定缓冲池淘汰时是否允许将<strong>未提交事务修改过的脏页</strong>提前刷入主数据文件。<code>Steal</code> 允许（提高内存利用率，但崩溃后需要 <strong>Undo</strong> 回滚）。</li>
+<li><strong>Force &#x2F; No-Force 策略</strong>：决定事务提交（Commit）时是否必须将该事务修改过的<strong>所有数据页</strong>立刻刷回主数据文件。<code>No-Force</code> 不强制（极大提升吞吐，但崩溃后需要 <strong>Redo</strong> 重放）。</li>
+<li><strong>Checkpoint（检查点）</strong>：周期性推进日志安全恢复起点的机制，将脏页刷盘进度与元信息持久化，用于限制崩溃恢复的扫描长度并允许回收旧日志段。</li>
+<li><strong>Torn Page（撕裂页 &#x2F; 部分页写）</strong>：数据库逻辑页大小（如 PostgreSQL 8KB、InnoDB 16KB）通常大于操作系统&#x2F;磁盘扇区原子写粒度（通常 512B &#x2F; 4KB）；若刷盘中途断电，磁盘上会残留“前半页新数据、后半页旧数据”的损坏页。</li>
+<li><strong>Group Commit（组提交）</strong>：将多个并发到达的事务提交日志合并写入，仅执行一次 <code>fsync</code> 即可批量确认所有等待事务，摊薄磁盘同步延迟。</li>
+<li><strong>CLR（Compensation Log Record，补偿日志记录）</strong>：在回滚（Undo）某条修改时追加写入的特殊 Redo-only 日志，确保即便在<strong>崩溃恢复途中再次崩溃</strong>，也不会对同一操作重复回滚。</li>
+</ul>
+<hr>
+<h2 id="二、为什么需要-WAL？——从缓冲池管理矩阵谈起"><a href="#二、为什么需要-WAL？——从缓冲池管理矩阵谈起" class="headerlink" title="二、为什么需要 WAL？——从缓冲池管理矩阵谈起"></a>二、为什么需要 WAL？——从缓冲池管理矩阵谈起</h2><p>若没有 WAL，仅靠控制数据页刷盘时机来保证 ACID，缓冲池策略在四个象限中只能做出尴尬妥协：</p>
+<table>
+<thead>
+<tr>
+<th align="left">策略组合</th>
+<th align="left">性能表现</th>
+<th align="left">所需日志能力</th>
+<th align="left">工程评价</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>No-Steal + Force</strong></td>
+<td align="left">极差（提交即随机刷大量页，且未提交事务锁死内存）</td>
+<td align="left">无（理论上无需 Undo&#x2F;Redo）</td>
+<td align="left">不可用于生产 OLTP</td>
+</tr>
+<tr>
+<td align="left"><strong>No-Steal + No-Force</strong></td>
+<td align="left">中（大事务可能直接撑爆 Buffer Pool）</td>
+<td align="left">仅需 <strong>Redo</strong></td>
+<td align="left">内存受限场景不稳健</td>
+</tr>
+<tr>
+<td align="left"><strong>Steal + Force</strong></td>
+<td align="left">差（每次提交仍需随机 I&#x2F;O 刷盘）</td>
+<td align="left">仅需 <strong>Undo</strong></td>
+<td align="left">写放大与延迟过高</td>
+</tr>
+<tr>
+<td align="left"><strong>Steal + No-Force</strong></td>
+<td align="left"><strong>最优</strong>（随时可淘汰页，提交仅追加顺序日志）</td>
+<td align="left"><strong>Undo + Redo（即 WAL）</strong></td>
+<td align="left"><strong>工业级数据库绝对主流</strong></td>
+</tr>
+</tbody></table>
+<p>采用 <strong>Steal + No-Force</strong> 后，内存脏页的刷盘节奏与事务提交彻底解耦：事务只需在日志尾部追加几百字节并刷盘即可返回成功，后台刷盘线程（Checkpointer &#x2F; Page Cleaner）则可以合并多次热页修改、排序后异步批量刷写数据文件。</p>
+<hr>
+<h2 id="三、WAL-的两条黄金不变量与写入路径"><a href="#三、WAL-的两条黄金不变量与写入路径" class="headerlink" title="三、WAL 的两条黄金不变量与写入路径"></a>三、WAL 的两条黄金不变量与写入路径</h2><h3 id="3-1-两条核心不变量"><a href="#3-1-两条核心不变量" class="headerlink" title="3.1 两条核心不变量"></a>3.1 两条核心不变量</h3><p>在 Steal + No-Force 架构下，任何存储引擎必须严格满足两条持久化顺序不等式：</p>
+<ol>
+<li><p><strong>Undo-Before-Steal（支持原子性 &#x2F; 回滚）</strong>：<br>任意脏页 $P$ 被允许写回主数据文件之前，其当前最新修改对应的日志必须已经持久化到磁盘：<br>$$P.\text{PageLSN} \le \text{FlushedLSN}$$<br>这保证了即使未提交事务的脏页被提前淘汰落盘，磁盘日志中仍完整保留了将其还原所需的旧值（Before Image）。</p>
+</li>
+<li><p><strong>Redo-Before-Commit（支持持久性 &#x2F; 提交）</strong>：<br>任意事务 $T$ 被允许向客户端返回 <code>COMMIT SUCCESS</code> 之前，该事务产生的全部日志（包括最后的 <code>COMMIT</code> 记录）必须已经持久化到磁盘：<br>$$T.\text{CommitLSN} \le \text{FlushedLSN}$$<br>这保证了即便数据页尚在内存中未刷盘就突然断电，重启后仍可依据日志完整重演事务效果。</p>
+</li>
+</ol>
+<h3 id="3-2-正常写入路径（Write-Path）"><a href="#3-2-正常写入路径（Write-Path）" class="headerlink" title="3.2 正常写入路径（Write Path）"></a>3.2 正常写入路径（Write Path）</h3><div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    sequenceDiagram
+    participant C as Client &#x2F; Executor
+    participant BP as Buffer Pool (数据页内存)
+    participant LB as Log Buffer (日志内存)
+    participant WAL as WAL Segment (磁盘顺序日志)
+    participant DF as Data Files (磁盘数据页)
+
+    C-&gt;&gt;LB: 1. 构造日志记录 (LSN&#x3D;101, prevLSN, Before&#x2F;After Image)
+    C-&gt;&gt;BP: 2. 修改内存数据页，更新 PageLSN &#x3D; 101
+    C-&gt;&gt;LB: 3. 追加 COMMIT 记录 (LSN&#x3D;102)
+    C-&gt;&gt;WAL: 4. 顺序写并 fsync (推进 FlushedLSN &gt;&#x3D; 102)
+    WAL--&gt;&gt;C: 5. 落盘确认
+    C--&gt;&gt;C: 6. 向客户端返回 COMMIT SUCCESS
+    Note over BP,DF: 异步阶段 (仅当 FlushedLSN &gt;&#x3D; PageLSN 时允许执行)
+    BP--&gt;&gt;DF: 7. 后台线程批量刷脏页 (随机 I&#x2F;O 合并后移)
+  </pre></div>
+
+<div class="note info flat"><p>注意步骤 1～2 的逻辑顺序：<strong>工程上可先在内存中写 Log Buffer 并锁页修改，但决不能在 <code>FlushedLSN &gt;= PageLSN</code> 之前将该脏页刷往 Data Files</strong>。这也正是 PostgreSQL 与 InnoDB 都维护 <code>FlushedLSN</code> 水位检查（WAL Write-Ahead Rule）的原因。</p>
+</div>
+
+<h3 id="3-3-常见日志记录类型与帧格式"><a href="#3-3-常见日志记录类型与帧格式" class="headerlink" title="3.3 常见日志记录类型与帧格式"></a>3.3 常见日志记录类型与帧格式</h3><p>一条典型的 WAL 日志记录通常包含固定头、载荷和校验和：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">+-------------------------------------------------------------------------+</span><br><span class="line">| Header                                                                  |</span><br><span class="line">|   LSN (8B) | prevLSN (8B) | TxID (8B) | Type (1B) | PayloadLen (4B)    |</span><br><span class="line">+-------------------------------------------------------------------------+</span><br><span class="line">| Payload (变长，依 Type 而定：PageID, Offset, BeforeImage, AfterImage...) |</span><br><span class="line">+-------------------------------------------------------------------------+</span><br><span class="line">| CRC32C / Checksum (4B)  -- 用于识别崩溃产生的尾部半写入 (Torn Tail)       |</span><br><span class="line">+-------------------------------------------------------------------------+</span><br></pre></td></tr></table></figure>
+
+<ul>
+<li><strong><code>prevLSN</code></strong>：串联同一事务发出的上一条日志记录，形成单事务逆向链表，供回滚阶段精确跳转而无需扫描无关事务。</li>
+<li><strong>核心记录类型</strong>：<code>BEGIN</code>、<code>UPDATE</code>、<code>INSERT</code>、<code>DELETE</code>、<code>COMMIT</code>、<code>ABORT</code>、<code>CLR</code>、<code>CHECKPOINT_BEGIN / END</code>。</li>
+</ul>
+<hr>
+<h2 id="四、日志粒度：Physical-vs-Logical-vs-Physiological"><a href="#四、日志粒度：Physical-vs-Logical-vs-Physiological" class="headerlink" title="四、日志粒度：Physical vs Logical vs Physiological"></a>四、日志粒度：Physical vs Logical vs Physiological</h2><p>日志内容如何描述一次修改，直接决定了恢复效率、锁粒度与并发能力：</p>
+<table>
+<thead>
+<tr>
+<th align="left">日志类型</th>
+<th align="left">记录内容</th>
+<th align="left">代表系统</th>
+<th align="left">优点</th>
+<th align="left">局限</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>物理日志（Physical）</strong></td>
+<td align="left">“页 <code>P</code> 偏移 <code>off</code> 的字节从 <code>old_bytes</code> 改为 <code>new_bytes</code>”</td>
+<td align="left">早期引擎、PostgreSQL 整页镜像（FPW）</td>
+<td align="left">恢复极快、严格幂等</td>
+<td align="left">体积大；无法应对页内空间整理产生的并发位移</td>
+</tr>
+<tr>
+<td align="left"><strong>逻辑日志（Logical）</strong></td>
+<td align="left">“执行 <code>INSERT INTO t VALUES (1, &#39;a&#39;)</code>”</td>
+<td align="left">MySQL Binlog（Statement&#x2F;Row 模式）</td>
+<td align="left">日志紧凑、便于跨版本主从复制</td>
+<td align="left"><strong>无法保证页级崩溃恢复一致性</strong>（例如 B+ 树分裂中途断电，重放整条 SQL 会破坏结构）</td>
+</tr>
+<tr>
+<td align="left"><strong>生理日志（Physiological）</strong></td>
+<td align="left">“在物理页 <code>P</code> 上执行逻辑槽位操作（如向 Slot 5 插入键值对）”</td>
+<td align="left"><strong>InnoDB Redo Log、PostgreSQL WAL</strong></td>
+<td align="left">兼顾<strong>物理页级定位</strong>（快速幂等）与<strong>页内逻辑操作</strong>（紧凑、允许页内压缩&#x2F;重排）</td>
+<td align="left">依赖单页原子落盘，否则需防 <strong>Torn Page</strong></td>
+</tr>
+</tbody></table>
+<p>工业级关系数据库几乎全部采用 <strong>生理日志（Physiological Logging）</strong> 作为主 WAL 格式，同时辅以 <strong>Full Page Writes</strong> 或 <strong>Doublewrite Buffer</strong> 修补撕裂页漏洞。</p>
+<hr>
+<h2 id="五、Checkpoint（检查点）与日志回收"><a href="#五、Checkpoint（检查点）与日志回收" class="headerlink" title="五、Checkpoint（检查点）与日志回收"></a>五、Checkpoint（检查点）与日志回收</h2><p>如果不对 WAL 设置检查点，重启恢复就必须从创世 LSN 开始重放，磁盘也会被日志无限撑满。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+    T0[&quot;LSN&#x3D;0&lt;br&#x2F;&gt;(可安全截断回收)&quot;] --&gt; R[&quot;redo_point &#x2F; min(recLSN)&lt;br&#x2F;&gt;(最老未刷盘脏页的首次修改LSN)&quot;]
+    R --&gt; C[&quot;Checkpoint Begin&lt;br&#x2F;&gt;(记录 ATT &amp; DPT 快照)&quot;]
+    C --&gt; E[&quot;Checkpoint End&lt;br&#x2F;&gt;(写入控制文件&#x2F;Master Record)&quot;]
+    E --&gt; F[&quot;FlushedLSN&lt;br&#x2F;&gt;(崩溃点)&quot;]
+  </pre></div>
+
+<ul>
+<li><strong>Sharp Checkpoint（静止检查点）</strong>：暂停全库写入、把所有脏页一次性刷光后再推进检查点。实现简单但会导致严重的<strong>周期性写停顿（STW）</strong>，生产 OLTP 中已基本淘汰。</li>
+<li><strong>Fuzzy Checkpoint（模糊检查点）</strong>：主流方案。不阻塞正常读写，只记录当前时刻的**活跃事务表（ATT）<strong>与</strong>脏页表（DPT）**快照，并在后台平滑限速刷脏页。恢复时只需从 <code>min(所有活跃事务最早LSN, DPT 中最小 recLSN)</code> 开始向后扫描即可，<strong>Checkpoint 之前的日志段即可归档或安全回收</strong>。</li>
+</ul>
+<blockquote>
+<p>注意：日志截断（Truncation &#x2F; Recycling）除了受 Checkpoint 约束外，在开启复制或备份的系统里还必须满足 <strong>Replication Slot &#x2F; Archive 确认位点</strong>，否则备用节点拉取日志时会遭遇断档。</p>
+</blockquote>
+<hr>
+<h2 id="六、崩溃恢复算法：ARIES-三阶段模型"><a href="#六、崩溃恢复算法：ARIES-三阶段模型" class="headerlink" title="六、崩溃恢复算法：ARIES 三阶段模型"></a>六、崩溃恢复算法：ARIES 三阶段模型</h2><p><strong>ARIES（Algorithms for Recovery and Isolation Exploiting Semantics）</strong> 是工业级 WAL 崩溃恢复的理论标准。它在重启后执行三个严格顺序的阶段：</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TB
+    Start[&quot;数据库重启：读取控制文件定位最近 Checkpoint&quot;] --&gt; A[&quot;阶段 1：Analysis（分析）&lt;br&#x2F;&gt;从 Checkpoint 正向扫描至日志尾&lt;br&#x2F;&gt;重建：ATT（活跃事务表）与 DPT（脏页表）&quot;]
+    A --&gt; R[&quot;阶段 2：Redo（重放历史）&lt;br&#x2F;&gt;从 min(DPT.recLSN) 正向扫描至日志尾&lt;br&#x2F;&gt;重做所有尚未落盘的修改（含已提交与未提交事务）&quot;]
+    R --&gt; U[&quot;阶段 3：Undo（回滚未决事务）&lt;br&#x2F;&gt;按 LSN 逆序回滚 ATT 中所有 Loser 事务&lt;br&#x2F;&gt;写入 CLR 并记录 undoNextLSN&quot;]
+    U --&gt; Done[&quot;写 Checkpoint 并对外开放服务&quot;]
+  </pre></div>
+
+<h3 id="6-1-阶段一：Analysis（分析）"><a href="#6-1-阶段一：Analysis（分析）" class="headerlink" title="6.1 阶段一：Analysis（分析）"></a>6.1 阶段一：Analysis（分析）</h3><p>从最近一次成功的 Checkpoint 出发，<strong>正向扫描</strong>到日志末尾，重构崩溃瞬间的两张内存状态表：</p>
+<ul>
+<li><strong>ATT（Active Transaction Table，活跃事务表）</strong>：记录崩溃时尚未结束的 <strong>Loser 事务</strong>及其 <code>lastLSN</code>；遇到 <code>COMMIT</code> &#x2F; <code>ABORT</code> 记录则将对应事务移出 ATT；</li>
+<li><strong>DPT（Dirty Page Table，脏页表）</strong>：记录崩溃时<strong>可能仍未刷盘</strong>的脏页，以及每个脏页首次变脏时的 <strong><code>recLSN</code>（Recovery LSN）</strong>。</li>
+</ul>
+<h3 id="6-2-阶段二：Redo（重放历史-Repeating-History）"><a href="#6-2-阶段二：Redo（重放历史-Repeating-History）" class="headerlink" title="6.2 阶段二：Redo（重放历史 &#x2F; Repeating History）"></a>6.2 阶段二：Redo（重放历史 &#x2F; Repeating History）</h3><p>从 <code>redoLSN = min(DPT.recLSN)</code> 出发正向扫描到日志尾。<strong>ARIES 的关键设计是不区分事务最终是否提交，全部“重放历史”</strong>——将数据库恢复至崩溃发生前一刻的精确物理状态。</p>
+<p>对于每条指向数据页 <code>P</code> 的更新日志或 CLR，只有当以下条件全部满足时才真正执行重放：</p>
+<ol>
+<li><code>P</code> 存在于 <code>DPT</code> 中，且 <code>record.LSN &gt;= DPT[P].recLSN</code>（快速过滤，甚至无需读盘）；</li>
+<li>读取磁盘上的数据页 <code>P</code> 后，满足：<br>$$P.\text{PageLSN} &lt; \text{record.LSN}$$</li>
+</ol>
+<p>若 $P.\text{PageLSN} \ge \text{record.LSN}$，说明该修改在崩溃前已随数据页落盘，<strong>直接跳过</strong>——这从数学上保证了 Redo 阶段的<strong>严格幂等性</strong>。</p>
+<h3 id="6-3-阶段三：Undo（逆序回滚与-CLR）"><a href="#6-3-阶段三：Undo（逆序回滚与-CLR）" class="headerlink" title="6.3 阶段三：Undo（逆序回滚与 CLR）"></a>6.3 阶段三：Undo（逆序回滚与 CLR）</h3><p>选取 ATT 中所有尚未提交的 Loser 事务，借助全局优先队列（按 <strong><code>max(lastLSN / undoNextLSN)</code></strong> 从大到小弹出）执行逆序回滚：</p>
+<ul>
+<li>若弹出的是普通 <code>UPDATE</code> 记录：执行逆操作（恢复 Before Image），<strong>同时追加一条 <code>CLR</code> 日志</strong>，令 <code>CLR.undoNextLSN = record.prevLSN</code>（并将 <code>P.PageLSN</code> 更新为 <code>CLR.LSN</code>）；</li>
+<li>若弹出的是 <strong><code>CLR</code> 记录</strong>：说明上次崩溃恢复已经回滚过该步，<strong>无需再次执行逆操作，直接跳转到 <code>CLR.undoNextLSN</code> 继续回滚</strong>。</li>
+</ul>
+<blockquote>
+<p><strong>为什么需要 CLR？</strong> 假设回滚一条长事务到一半时系统再次断电。如果没有 CLR，重启后要么重复回滚（破坏逻辑一致性），要么陷入“回滚 → 崩溃 → 再把回滚本身也回滚掉”的死循环。CLR 将 Undo 本身转化为只前滚不回滚的 <strong>Redo-only</strong> 操作，彻底保障了<strong>恢复期间可任意次中断重启仍能收敛</strong>。</p>
+</blockquote>
+<hr>
+<h2 id="七、最小-WAL-引擎核心实现（Go）"><a href="#七、最小-WAL-引擎核心实现（Go）" class="headerlink" title="七、最小 WAL 引擎核心实现（Go）"></a>七、最小 WAL 引擎核心实现（Go）</h2><p>以下 Go 代码演示了一个生产风格 WAL 组件的核心骨架：<strong>定长头 + CRC32C 校验 + 单调 LSN + <code>fsync</code> 落盘 + 崩溃尾部截断恢复（Torn Tail Detection）</strong>：</p>
+<figure class="highlight go"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br><span class="line">77</span><br><span class="line">78</span><br><span class="line">79</span><br><span class="line">80</span><br><span class="line">81</span><br><span class="line">82</span><br><span class="line">83</span><br><span class="line">84</span><br><span class="line">85</span><br><span class="line">86</span><br><span class="line">87</span><br><span class="line">88</span><br><span class="line">89</span><br><span class="line">90</span><br><span class="line">91</span><br><span class="line">92</span><br><span class="line">93</span><br><span class="line">94</span><br><span class="line">95</span><br><span class="line">96</span><br><span class="line">97</span><br><span class="line">98</span><br><span class="line">99</span><br><span class="line">100</span><br><span class="line">101</span><br><span class="line">102</span><br><span class="line">103</span><br><span class="line">104</span><br><span class="line">105</span><br><span class="line">106</span><br><span class="line">107</span><br><span class="line">108</span><br><span class="line">109</span><br><span class="line">110</span><br><span class="line">111</span><br><span class="line">112</span><br><span class="line">113</span><br><span class="line">114</span><br><span class="line">115</span><br><span class="line">116</span><br><span class="line">117</span><br><span class="line">118</span><br><span class="line">119</span><br><span class="line">120</span><br><span class="line">121</span><br><span class="line">122</span><br><span class="line">123</span><br><span class="line">124</span><br><span class="line">125</span><br><span class="line">126</span><br><span class="line">127</span><br><span class="line">128</span><br><span class="line">129</span><br><span class="line">130</span><br><span class="line">131</span><br><span class="line">132</span><br><span class="line">133</span><br><span class="line">134</span><br><span class="line">135</span><br><span class="line">136</span><br><span class="line">137</span><br><span class="line">138</span><br><span class="line">139</span><br><span class="line">140</span><br><span class="line">141</span><br><span class="line">142</span><br><span class="line">143</span><br><span class="line">144</span><br><span class="line">145</span><br><span class="line">146</span><br><span class="line">147</span><br><span class="line">148</span><br><span class="line">149</span><br><span class="line">150</span><br><span class="line">151</span><br><span class="line">152</span><br><span class="line">153</span><br><span class="line">154</span><br><span class="line">155</span><br><span class="line">156</span><br><span class="line">157</span><br><span class="line">158</span><br><span class="line">159</span><br><span class="line">160</span><br><span class="line">161</span><br><span class="line">162</span><br><span class="line">163</span><br><span class="line">164</span><br><span class="line">165</span><br><span class="line">166</span><br><span class="line">167</span><br><span class="line">168</span><br><span class="line">169</span><br><span class="line">170</span><br><span class="line">171</span><br><span class="line">172</span><br><span class="line">173</span><br><span class="line">174</span><br><span class="line">175</span><br><span class="line">176</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">package</span> wal</span><br><span class="line"></span><br><span class="line"><span class="keyword">import</span> (</span><br><span class="line">	<span class="string">&quot;encoding/binary&quot;</span></span><br><span class="line">	<span class="string">&quot;errors&quot;</span></span><br><span class="line">	<span class="string">&quot;hash/crc32&quot;</span></span><br><span class="line">	<span class="string">&quot;io&quot;</span></span><br><span class="line">	<span class="string">&quot;os&quot;</span></span><br><span class="line">	<span class="string">&quot;sync&quot;</span></span><br><span class="line">)</span><br><span class="line"></span><br><span class="line"><span class="keyword">const</span> (</span><br><span class="line">	<span class="comment">// 帧格式: [LSN:8][Type:1][PayloadLen:4][Payload:N][CRC32C:4]</span></span><br><span class="line">	headerSize   = <span class="number">8</span> + <span class="number">1</span> + <span class="number">4</span></span><br><span class="line">	checksumSize = <span class="number">4</span></span><br><span class="line">)</span><br><span class="line"></span><br><span class="line"><span class="keyword">var</span> (</span><br><span class="line">	castagnoliTable = crc32.MakeTable(crc32.Castagnoli)</span><br><span class="line">	ErrCorruptTail  = errors.New(<span class="string">&quot;wal: corrupt or torn tail record&quot;</span>)</span><br><span class="line">)</span><br><span class="line"></span><br><span class="line"><span class="keyword">type</span> RecordType <span class="type">uint8</span></span><br><span class="line"></span><br><span class="line"><span class="keyword">const</span> (</span><br><span class="line">	RecordUpdate RecordType = <span class="number">1</span></span><br><span class="line">	RecordCommit RecordType = <span class="number">2</span></span><br><span class="line">	RecordCLR    RecordType = <span class="number">3</span></span><br><span class="line">)</span><br><span class="line"></span><br><span class="line"><span class="keyword">type</span> Record <span class="keyword">struct</span> &#123;</span><br><span class="line">	LSN     <span class="type">uint64</span></span><br><span class="line">	Type    RecordType</span><br><span class="line">	Payload []<span class="type">byte</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">type</span> WAL <span class="keyword">struct</span> &#123;</span><br><span class="line">	mu         sync.Mutex</span><br><span class="line">	file       *os.File</span><br><span class="line">	nextLSN    <span class="type">uint64</span></span><br><span class="line">	flushedLSN <span class="type">uint64</span></span><br><span class="line">	writeOff   <span class="type">int64</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="title">Open</span><span class="params">(path <span class="type">string</span>)</span></span> (*WAL, []Record, <span class="type">error</span>) &#123;</span><br><span class="line">	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, <span class="number">0o644</span>)</span><br><span class="line">	<span class="keyword">if</span> err != <span class="literal">nil</span> &#123;</span><br><span class="line">		<span class="keyword">return</span> <span class="literal">nil</span>, <span class="literal">nil</span>, err</span><br><span class="line">	&#125;</span><br><span class="line">	records, validOff, maxLSN, err := recoverRecords(f)</span><br><span class="line">	<span class="keyword">if</span> err != <span class="literal">nil</span> &#123;</span><br><span class="line">		_ = f.Close()</span><br><span class="line">		<span class="keyword">return</span> <span class="literal">nil</span>, <span class="literal">nil</span>, err</span><br><span class="line">	&#125;</span><br><span class="line">	<span class="comment">// 截断崩溃时残留在尾部的半写入字节，保证后续追加从干净边界开始</span></span><br><span class="line">	<span class="keyword">if</span> err := f.Truncate(validOff); err != <span class="literal">nil</span> &#123;</span><br><span class="line">		_ = f.Close()</span><br><span class="line">		<span class="keyword">return</span> <span class="literal">nil</span>, <span class="literal">nil</span>, err</span><br><span class="line">	&#125;</span><br><span class="line">	<span class="keyword">if</span> _, err := f.Seek(validOff, io.SeekStart); err != <span class="literal">nil</span> &#123;</span><br><span class="line">		_ = f.Close()</span><br><span class="line">		<span class="keyword">return</span> <span class="literal">nil</span>, <span class="literal">nil</span>, err</span><br><span class="line">	&#125;</span><br><span class="line">	<span class="keyword">return</span> &amp;WAL&#123;</span><br><span class="line">		file:       f,</span><br><span class="line">		nextLSN:    maxLSN + <span class="number">1</span>,</span><br><span class="line">		flushedLSN: maxLSN,</span><br><span class="line">		writeOff:   validOff,</span><br><span class="line">	&#125;, records, <span class="literal">nil</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// Append 将记录顺序追加至 OS Page Cache（尚未 fsync 持久化）。</span></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="params">(w *WAL)</span> <span class="title">Append</span><span class="params">(typ RecordType, payload []<span class="type">byte</span>)</span></span> (<span class="type">uint64</span>, <span class="type">error</span>) &#123;</span><br><span class="line">	w.mu.Lock()</span><br><span class="line">	<span class="keyword">defer</span> w.mu.Unlock()</span><br><span class="line"></span><br><span class="line">	lsn := w.nextLSN</span><br><span class="line">	frame := encodeFrame(lsn, typ, payload)</span><br><span class="line">	<span class="keyword">if</span> _, err := w.file.Write(frame); err != <span class="literal">nil</span> &#123;</span><br><span class="line">		<span class="keyword">return</span> <span class="number">0</span>, err</span><br><span class="line">	&#125;</span><br><span class="line">	w.nextLSN++</span><br><span class="line">	w.writeOff += <span class="type">int64</span>(<span class="built_in">len</span>(frame))</span><br><span class="line">	<span class="keyword">return</span> lsn, <span class="literal">nil</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// Sync 持久化已写入的日志至磁盘，并推进 FlushedLSN。</span></span><br><span class="line"><span class="comment">// 遵循不变量：COMMIT 返回或脏页落盘前，必须确保 FlushedLSN &gt;= 目标 LSN。</span></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="params">(w *WAL)</span> <span class="title">Sync</span><span class="params">()</span></span> (<span class="type">uint64</span>, <span class="type">error</span>) &#123;</span><br><span class="line">	w.mu.Lock()</span><br><span class="line">	<span class="keyword">defer</span> w.mu.Unlock()</span><br><span class="line"></span><br><span class="line">	<span class="keyword">if</span> err := w.file.Sync(); err != <span class="literal">nil</span> &#123;</span><br><span class="line">		<span class="keyword">return</span> w.flushedLSN, err</span><br><span class="line">	&#125;</span><br><span class="line">	w.flushedLSN = w.nextLSN - <span class="number">1</span></span><br><span class="line">	<span class="keyword">return</span> w.flushedLSN, <span class="literal">nil</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="params">(w *WAL)</span> <span class="title">FlushedLSN</span><span class="params">()</span></span> <span class="type">uint64</span> &#123;</span><br><span class="line">	w.mu.Lock()</span><br><span class="line">	<span class="keyword">defer</span> w.mu.Unlock()</span><br><span class="line">	<span class="keyword">return</span> w.flushedLSN</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="params">(w *WAL)</span> <span class="title">Close</span><span class="params">()</span></span> <span class="type">error</span> &#123;</span><br><span class="line">	w.mu.Lock()</span><br><span class="line">	<span class="keyword">defer</span> w.mu.Unlock()</span><br><span class="line">	<span class="keyword">return</span> w.file.Close()</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="title">encodeFrame</span><span class="params">(lsn <span class="type">uint64</span>, typ RecordType, payload []<span class="type">byte</span>)</span></span> []<span class="type">byte</span> &#123;</span><br><span class="line">	buf := <span class="built_in">make</span>([]<span class="type">byte</span>, headerSize+<span class="built_in">len</span>(payload)+checksumSize)</span><br><span class="line">	binary.LittleEndian.PutUint64(buf[<span class="number">0</span>:<span class="number">8</span>], lsn)</span><br><span class="line">	buf[<span class="number">8</span>] = <span class="type">byte</span>(typ)</span><br><span class="line">	binary.LittleEndian.PutUint32(buf[<span class="number">9</span>:<span class="number">13</span>], <span class="type">uint32</span>(<span class="built_in">len</span>(payload)))</span><br><span class="line">	<span class="built_in">copy</span>(buf[headerSize:headerSize+<span class="built_in">len</span>(payload)], payload)</span><br><span class="line"></span><br><span class="line">	crc := crc32.Checksum(buf[:headerSize+<span class="built_in">len</span>(payload)], castagnoliTable)</span><br><span class="line">	binary.LittleEndian.PutUint32(buf[headerSize+<span class="built_in">len</span>(payload):], crc)</span><br><span class="line">	<span class="keyword">return</span> buf</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// recoverRecords 顺序扫描日志并在遇到尾部半写入/校验失败时停止于最后一条合法记录边界。</span></span><br><span class="line"><span class="function"><span class="keyword">func</span> <span class="title">recoverRecords</span><span class="params">(f *os.File)</span></span> ([]Record, <span class="type">int64</span>, <span class="type">uint64</span>, <span class="type">error</span>) &#123;</span><br><span class="line">	info, err := f.Stat()</span><br><span class="line">	<span class="keyword">if</span> err != <span class="literal">nil</span> &#123;</span><br><span class="line">		<span class="keyword">return</span> <span class="literal">nil</span>, <span class="number">0</span>, <span class="number">0</span>, err</span><br><span class="line">	&#125;</span><br><span class="line">	fileSize := info.Size()</span><br><span class="line">	<span class="keyword">var</span> (</span><br><span class="line">		off     <span class="type">int64</span></span><br><span class="line">		maxLSN  <span class="type">uint64</span></span><br><span class="line">		records []Record</span><br><span class="line">		hdr     [headerSize]<span class="type">byte</span></span><br><span class="line">	)</span><br><span class="line"></span><br><span class="line">	<span class="keyword">for</span> off &lt; fileSize &#123;</span><br><span class="line">		<span class="keyword">if</span> fileSize-off &lt; headerSize+checksumSize &#123;</span><br><span class="line">			<span class="keyword">break</span> <span class="comment">// 尾部不足以构成完整最小帧，按撕裂尾截断</span></span><br><span class="line">		&#125;</span><br><span class="line">		<span class="keyword">if</span> _, err := f.ReadAt(hdr[:], off); err != <span class="literal">nil</span> &#123;</span><br><span class="line">			<span class="keyword">return</span> <span class="literal">nil</span>, <span class="number">0</span>, <span class="number">0</span>, err</span><br><span class="line">		&#125;</span><br><span class="line">		lsn := binary.LittleEndian.Uint64(hdr[<span class="number">0</span>:<span class="number">8</span>])</span><br><span class="line">		typ := RecordType(hdr[<span class="number">8</span>])</span><br><span class="line">		payloadLen := <span class="type">int64</span>(binary.LittleEndian.Uint32(hdr[<span class="number">9</span>:<span class="number">13</span>]))</span><br><span class="line">		frameLen := headerSize + payloadLen + checksumSize</span><br><span class="line">		<span class="keyword">if</span> payloadLen &lt; <span class="number">0</span> || off+frameLen &gt; fileSize &#123;</span><br><span class="line">			<span class="keyword">break</span> <span class="comment">// 长度异常或半写入截断</span></span><br><span class="line">		&#125;</span><br><span class="line"></span><br><span class="line">		bodyAndCRC := <span class="built_in">make</span>([]<span class="type">byte</span>, payloadLen+checksumSize)</span><br><span class="line">		<span class="keyword">if</span> _, err := f.ReadAt(bodyAndCRC, off+headerSize); err != <span class="literal">nil</span> &#123;</span><br><span class="line">			<span class="keyword">return</span> <span class="literal">nil</span>, <span class="number">0</span>, <span class="number">0</span>, err</span><br><span class="line">		&#125;</span><br><span class="line">		expectedCRC := binary.LittleEndian.Uint32(bodyAndCRC[payloadLen:])</span><br><span class="line">		crc := crc32.New(castagnoliTable)</span><br><span class="line">		_, _ = crc.Write(hdr[:])</span><br><span class="line">		_, _ = crc.Write(bodyAndCRC[:payloadLen])</span><br><span class="line">		<span class="keyword">if</span> crc.Sum32() != expectedCRC &#123;</span><br><span class="line">			<span class="keyword">break</span> <span class="comment">// 校验和不匹配，视为崩溃撕裂尾</span></span><br><span class="line">		&#125;</span><br><span class="line"></span><br><span class="line">		records = <span class="built_in">append</span>(records, Record&#123;</span><br><span class="line">			LSN:     lsn,</span><br><span class="line">			Type:    typ,</span><br><span class="line">			Payload: bodyAndCRC[:payloadLen],</span><br><span class="line">		&#125;)</span><br><span class="line">		<span class="keyword">if</span> lsn &gt; maxLSN &#123;</span><br><span class="line">			maxLSN = lsn</span><br><span class="line">		&#125;</span><br><span class="line">		off += frameLen</span><br><span class="line">	&#125;</span><br><span class="line">	<span class="keyword">return</span> records, off, maxLSN, <span class="literal">nil</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<div class="note warning flat"><p><strong>生产增强提示</strong>：上述代码演示了单段 WAL 的核心帧校验逻辑，但严格生产实现中还需区分**“尾部断电半写入（可安全截断）”<strong>与</strong>“日志中段磁盘静默损坏（Bit-rot，绝不能静默截断丢数据，必须直接报错停机等待人工&#x2F;备库介入）”<strong>；同时新建 WAL 段文件时还需对其</strong>父目录执行 <code>fsync</code>**。</p>
+</div>
+
+<hr>
+<h2 id="八、工业级优化与典型数据库差异"><a href="#八、工业级优化与典型数据库差异" class="headerlink" title="八、工业级优化与典型数据库差异"></a>八、工业级优化与典型数据库差异</h2><table>
+<thead>
+<tr>
+<th align="left">机制 &#x2F; 问题</th>
+<th align="left">PostgreSQL (<code>pg_wal</code>)</th>
+<th align="left">MySQL InnoDB (<code>ib_logfile</code> &#x2F; <code>#innodb_redo</code>)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>防撕裂页（Torn Page）</strong></td>
+<td align="left"><strong>FPW（Full Page Writes）</strong>：每次 Checkpoint 后某个页<strong>首次</strong>被修改时，将<strong>整页 8KB 镜像</strong>写入 WAL；恢复时直接覆盖受损页</td>
+<td align="left"><strong>Doublewrite Buffer</strong>：刷脏页前先将 16KB 脏页顺序写入共享双写区并落盘，再写主表空间；恢复时用完好副本修复撕裂页</td>
+</tr>
+<tr>
+<td align="left"><strong>高并发刷盘优化</strong></td>
+<td align="left">WAL Insert Locks 分片 + Group Commit（<code>commit_delay</code> &#x2F; <code>commit_siblings</code>）</td>
+<td align="left">无锁&#x2F;分段 Log Buffer（MySQL 8.0 <code>log_writer</code> &#x2F; <code>log_flusher</code> 线程解耦）+ 三阶段 Binlog&#x2F;Redo Group Commit</td>
+</tr>
+<tr>
+<td align="left"><strong>日志延伸价值</strong></td>
+<td align="left"><strong>流复制（Streaming Replication）</strong>、<strong>PITR（按时间点恢复）</strong></td>
+<td align="left">主从复制主要依赖 Binlog，Redo 专注实例崩溃恢复与两阶段提交（XA）协调</td>
+</tr>
+</tbody></table>
+<p>除了 DB 内核，在 LSM-Tree 存储引擎（如 <strong>RocksDB &#x2F; LevelDB</strong>）中，WAL 的角色更为轻量：因为 MemTable 本身就是追加式内存结构且 SSTable 不可变，<strong>RocksDB WAL 仅用于崩溃后恢复尚未 Flush 成 SSTable 的 MemTable，不需要 Undo</strong>。</p>
+<hr>
+<h2 id="九、常见工程陷阱（Pitfalls）"><a href="#九、常见工程陷阱（Pitfalls）" class="headerlink" title="九、常见工程陷阱（Pitfalls）"></a>九、常见工程陷阱（Pitfalls）</h2><div class="note warning flat"><ol>
+<li><strong>误把 <code>write()</code> 当作持久化</strong>：POSIX <code>write()</code> 只把字节拷贝进内核 OS Page Cache。进程崩溃可能还在缓存里，但<strong>内核恐慌或主机断电会丢失全部未 <code>fsync</code> 的日志</strong>。</li>
+<li><strong>忽视 <code>fsync(dir)</code> 导致新文件元数据丢失</strong>：创建新 WAL 段文件或执行 <code>rename</code> 切换段后，如果不对父目录执行 <code>fsync</code>，断电重启后新文件名可能直接从目录项中消失。</li>
+<li><strong>误用 <code>Truncate</code> 吞噬日志中段损坏</strong>：仅当确认损坏位置位于未确认提交的<strong>日志尾部</strong>时才允许截断。若因磁盘坏道导致中段某条记录 CRC 错误而被静默截断，<strong>其后所有已向客户端返回成功的事务都会永久蒸发</strong>。</li>
+<li><strong>忽略生理日志与撕裂页的冲突</strong>：如果使用生理日志（依赖旧页结构完好）却既不启用 FPW 也不启用 Doublewrite Buffer，一次刷脏页中途断电就可能让整个数据页不可恢复。</li>
+<li><strong>用 <code>fsync</code> 串行锁死高并发吞吐</strong>：单条事务持全局锁执行 <code>fsync</code> 在 HDD&#x2F;云盘上往往只有数百 TPS。生产系统必须引入 <strong>Group Commit</strong>（或依据 SLA 配置弱持久化策略，如 <code>synchronous_commit = off</code> &#x2F; <code>innodb_flush_log_at_trx_commit = 2</code>，明确接受毫秒级断电窗口）。</li>
+<li><strong>忘记为日志归档与复制消费设置上限保护</strong>：长事务、卡死的 Replication Slot 或归档脚本失败都会阻止旧 WAL 回收，最终写满磁盘直接导致整库宕机。</li>
+</ol>
+</div>
+
+<hr>
+<h2 id="十、总结"><a href="#十、总结" class="headerlink" title="十、总结"></a>十、总结</h2><p>WAL 机制之所以历经数十年仍是存储系统的绝对基石，在于它用<strong>极简的两条不变量</strong>——<code>PageLSN &lt;= FlushedLSN</code>（先写日志再刷页）与 <code>CommitLSN &lt;= FlushedLSN</code>（先刷日志再确认提交）——把随机写入的沉重代价转移到后台异步路径，同时借助 <strong>LSN 顺序性、生理日志、Fuzzy Checkpoint、ARIES 三阶段恢复与 CLR 补偿记录</strong>，在任意崩溃乃至“恢复中再崩溃”的极端故障下依然收敛于强一致状态。在工程落地中，只需补齐 <strong>CRC 校验与 Torn-Tail&#x2F;Mid-Corruption 区分、防撕裂页保护（FPW&#x2F;Doublewrite）、Group Commit 以及日志回收监控</strong> 四道防线，就能构建出可靠且高吞吐的持久化基座。</p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg">TeaTang</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg/aa48f71e568b/">https://blog.tbf1211.xx.kg/aa48f71e568b/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://blog.tbf1211.xx.kg" target="_blank">1024 维度</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E5%BC%80%E5%8F%91%E5%B7%A5%E5%85%B7/">开发工具</a><a class="post-meta__tags" href="/tags/2026/">2026</a><a class="post-meta__tags" href="/tags/%E6%97%A5%E5%BF%97/">日志</a></div><div class="post-share"><div class="social-share" data-image="/img/cover/default_cover-13.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/07eaba5d2468/" title="Python concurrent 包详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-05.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">Python concurrent 包详解</div></div><div class="info-2"><div class="info-item-1"> Python 的 concurrent 包 提供了一个高级接口，用于异步执行可调用对象。它主要通过其子模块 concurrent.futures 简化了线程池 (ThreadPoolExecutor) 和进程池 (ProcessPoolExecutor) 的管理。这个包的目标是让开发者能够更容易地在 Python 中实现并发，而无需直接处理低级的线程或进程管理细节，如创建、启动、同步和回收。  核心概念：  并发 (Concurrency): 多个任务在逻辑上同时进行，但不一定物理上同时运行。 并行 (Parallelism): 多个任务在物理上同时运行（需要多核CPU）。 Executor: 一个抽象基类，定义了提交可调用对象以异步执行的方法。 Future: 代表一个异步操作的最终结果。它是一个代理对象，可以用来查询操作状态、获取结果或异常。 ThreadPoolExecutor: 使用线程池实现并发，适用于 I&#x2F;O 密集型任务。受 GIL (全局解释器锁) 限制，无法实现真正的并行。 ProcessPoolExecutor: 使用进程池实现并行，适用于 CPU ...</div></div></div></a><a class="pagination-related" href="/577a5083e303/" title="Agent 开发中的提示词工程详解：架构分层、工具契约与可靠性设计"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-22.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">Agent 开发中的提示词工程详解：架构分层、工具契约与可靠性设计</div></div><div class="info-2"><div class="info-item-1"> 在 AI Agent 系统中，提示词（Prompt）不再是一次性发给模型的自然语言提问，而是运行在概率计算引擎上的控制平面代码（Control Plane）。它与工具 Schema、对话历史、检索上下文及记忆状态共同构成 上下文工程（Context Engineering） 的核心输入，直接决定 Agent 的规划准确性、工具调用合法率、安全边界与 Token 成本。  核心原则：Agent 提示词设计的目标不是“写出华丽的文风”，而是降低行为方差——通过清晰的职责分层、确定性的输出契约、显式的终止条件以及可缓存的上下文布局，让非确定性的大模型在多步循环中持续产出可预测、可校验、可恢复的系统行为。    一、关键概念定义 System Prompt（系统提示词）：由开发者控制的高优先级指令层，用于定义 Agent 的身份边界、工具使用策略、安全护栏与输出契约；在多轮循环中通常保持高度稳定。 Context Engineering（上下文工程）：从单条指令编写升级为全生命周期信息编排，涵盖 System Prompt、Tool Schema、历史轨迹（Trajectory）、RA...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/1d2a942bda1e/" title="Terraform 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-13.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-01-20</div><div class="info-item-2">Terraform 详解</div></div><div class="info-2"><div class="info-item-1"> Terraform 是由 HashiCorp 公司开发的一款开源基础设施即代码 (Infrastructure as Code, IaC) 工具。它允许用户通过声明式配置文件来定义、预置和管理云服务及其他基础设施资源，从而实现基础设施的自动化部署、版本控制和可重复性。  利用 Terraform，可以将基础设施（例如虚拟机、存储、网络、数据库等）编码为配置文件，然后通过统一的流程对这些基础设施进行部署、更新和销毁。这不仅提高了效率，减少了手动操作带来的错误，还使基础设施的变更可追踪、可审计，极大地改善了团队协作和运维能力。   一、为什么需要 Terraform？传统的IT基础设施管理通常涉及大量的人工操作，例如通过云服务提供商的控制台手动创建和配置资源。这种方式存在诸多问题：  效率低下且易出错：手动操作费时费力，且难以保证一致性，容易因人为失误导致配置漂移。 缺乏版本控制：基础设施的配置无法像应用代码一样进行版本管理，难以追踪历史变更和进行回滚。 环境不一致：在开发、测试和生产环境之间保持配置一致性成为难题。 难以扩展：面对大规模的基础设施部署和快速变化的需求时，手动管理模...</div></div></div></a><a class="pagination-related" href="/e24771e9bb26/" title="集群拓扑与容错数学模型详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-10.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-05-03</div><div class="info-item-2">集群拓扑与容错数学模型详解</div></div><div class="info-2"><div class="info-item-1"> 集群拓扑与容错数学模型是分布式系统设计的理论基石。它通过**图论（Graph Theory）刻画节点间的互联结构与网络瓶颈，利用组合数学（Combinatorics）证明法定人数（Quorum）的交集一致性，并借助概率论与马尔可夫过程（Markov Processes）**量化系统在硬件故障、网络分区与恶意行为下的可用性与数据持久性。  核心命题：任何分布式集群的容错设计本质上都是在一致性（Consistency）、可用性（Availability）、网络容错半径与硬件冗余成本之间寻找严格的数学平衡点。    一、关键概念定义 集群拓扑图（Cluster Topology Graph）：将分布式集群抽象为无向或有向图 $G &#x3D; (V, E)$，其中顶点集 $V$ 表示计算&#x2F;存储节点（$|V| &#x3D; N$），边集 $E$ 表示节点间的物理或逻辑通信链路。 节点连通度（Vertex Connectivity, $\kappa(G)$）：使图 $G$ 失去连通性（发生网络分区）或退化为平凡图所需移除的最少节点数。 网络直径（Network Diameter...</div></div></div></a><a class="pagination-related" href="/55e7b645c2cc/" title="etcd 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-12.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-03-22</div><div class="info-item-2">etcd 详解</div></div><div class="info-2"><div class="info-item-1"> etcd (发音 et-see-dee) 是一个开源的、分布式、强一致性的键值存储系统，旨在可靠地存储分布式系统所需的关键信息。它的名称来源于 Unix 的 /etc 目录（用于存放配置文件）和 distributed system（分布式系统）的结合，寓意着它是分布式系统的配置中心。etcd 最著名的应用是作为 Kubernetes 的主要数据存储，用于管理所有集群的状态数据、配置数据和元数据。  核心思想：  分布式键值存储：以键值对的形式存储数据，轻量且高效。 强一致性：基于 Raft 共识算法，确保集群中所有节点数据的高度一致性。 高可用性：设计为无单点故障，能够优雅地容忍硬件故障和网络分区。 Watch 机制：提供订阅机制，允许客户端监听键的变化，实现事件驱动的分布式协调。     一、为什么需要 etcd？在构建和运行分布式系统时，存在一些固有的挑战，etcd正是为了解决这些问题而生：  分布式一致性：在多节点环境中，如何确保所有节点对某个共享状态的视图是最终一致且正确的？在没有强一致性保障的情况下，节点间的状态不同步可能导致系统行为异常，甚至数据损坏。 服务发现：...</div></div></div></a><a class="pagination-related" href="/0b52cb819619/" title="Git 核心对象：Commit, Tree, Blob 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-26.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-01-22</div><div class="info-item-2">Git 核心对象：Commit, Tree, Blob 详解</div></div><div class="info-2"><div class="info-item-1"> Git 作为一个分布式版本控制系统，其强大的能力和高效的存储机制离不开其底层对象模型。理解 Git 的核心对象——Commit (提交)、Tree (树) 和 Blob (二进制大对象)，是深入理解 Git 工作原理的关键。这些对象共同构成了 Git 存储库的骨架，以内容寻址 (Content-Addressable) 的方式，确保了版本历史的完整性和数据的不可篡改性。  Git 的宗旨是：一次只存储数据，而不是差异。 每个版本都是一个完整的快照，而非基于前一个版本的增量。这通过其核心对象模型高效实现。   一、Git 对象模型概述Git 存储库的核心是一个键值对数据库，其中“键”是内容的 SHA-1 校验和，而“值”则是 Git 对象。这些对象存储在 .git/objects 目录下。当 Git 添加或修改文件时，它不会直接存储文件的差异，而是将文件的完整内容作为对象存储起来，并根据其内容计算出一个唯一的 SHA-1 值作为标识符。 Git 对象主要分为四种类型，其中最核心的是 Blob、Tree 和 Commit：  Blob (Binary Large Object)：存...</div></div></div></a><a class="pagination-related" href="/82bf00e3828f/" title="传统命令行工具的现代补强与替代方案详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-30.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-01-07</div><div class="info-item-2">传统命令行工具的现代补强与替代方案详解</div></div><div class="info-2"><div class="info-item-1"> 随着技术的发展和用户体验需求的变化，许多经典的 Unix&#x2F;Linux 命令行工具虽然功能强大且稳定，但在交互性、可视化、性能和便捷性方面，逐渐暴露出一些局限性。为了提升命令行操作的效率、可读性和舒适度，社区涌现出大量用 Go、Rust 等现代语言编写的“补强”或“替代”工具。本文将详细介绍一系列旨在现代化命令行体验的工具。  核心思想：并非完全取代经典工具，而是通过提供更丰富的功能、更美观的输出、更快的执行速度和更友好的交互方式，来增强或补充传统命令行工具的能力，以适应现代开发和系统管理的需求。   一、文件查看与内容处理1.1 cat 的补强：bat 传统工具：cat (concatenate files and print on the standard output) 现代补强：bat bat 是 cat 的一个语法高亮、分页和 Git 集成增强版。它不仅能显示文件内容，还能： 语法高亮：对代码文件自动进行语法高亮显示，支持多种编程语言。 行号显示：默认显示行号，方便代码审查和定位。 Git 集成：在显示文件时，会自动显示 Git 变更标记（如新增、修改）。 分...</div></div></div></a><a class="pagination-related" href="/ba4127f570a2/" title="Trace 学习骨架详解：从理论模型到工程落地"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-25.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-05-09</div><div class="info-item-2">Trace 学习骨架详解：从理论模型到工程落地</div></div><div class="info-2"><div class="info-item-1"> Trace（分布式链路追踪）学习骨架是一套用于系统化掌握链路追踪技术的知识拓扑结构。它以 Google Dapper 论文与 OpenTelemetry（OTel）规范为理论主干，沿着**“数据模型 $\rightarrow$ 上下文传播 $\rightarrow$ 采集管道 $\rightarrow$ 采样控制 $\rightarrow$ 存储分析 $\rightarrow$ 故障治理”**六大核心层次展开，帮助工程师避免陷入零散的工具配置细节，从底层因果关系与系统权衡视角建立完整认知。  核心方法论：学习 Trace 的本质不是背诵某个 SDK 或后端（如 Jaeger、Tempo、SkyWalking）的 API，而是理解单次请求如何在进程内与跨网络边界保持因果连续性，以及如何在极低的性能损耗与存储成本下保留最具诊断价值的调用拓扑。    一、Trace 学习骨架全景图可以将分布式追踪的完整知识体系划分为六个逐层递进的模块：      flowchart TB     L1[&quot;1. 数据模型层 (Data Model)&lt;br&#x2F;&gt;Trace ...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">TeaTang</div><div class="author-info-description"></div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">738</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">274</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/teatang"><i class="fab fa-github"></i><span>GitHub主页</span></a><div class="card-info-social-icons"><a class="social-icon" href="mailto:tea.tang1211@gmail.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">网站更多功能即将上线，敬请期待！</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E5%85%B3%E9%94%AE%E6%A6%82%E5%BF%B5%E5%AE%9A%E4%B9%89"><span class="toc-text">一、关键概念定义</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E4%B8%BA%E4%BB%80%E4%B9%88%E9%9C%80%E8%A6%81-WAL%EF%BC%9F%E2%80%94%E2%80%94%E4%BB%8E%E7%BC%93%E5%86%B2%E6%B1%A0%E7%AE%A1%E7%90%86%E7%9F%A9%E9%98%B5%E8%B0%88%E8%B5%B7"><span class="toc-text">二、为什么需要 WAL？——从缓冲池管理矩阵谈起</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81WAL-%E7%9A%84%E4%B8%A4%E6%9D%A1%E9%BB%84%E9%87%91%E4%B8%8D%E5%8F%98%E9%87%8F%E4%B8%8E%E5%86%99%E5%85%A5%E8%B7%AF%E5%BE%84"><span class="toc-text">三、WAL 的两条黄金不变量与写入路径</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-%E4%B8%A4%E6%9D%A1%E6%A0%B8%E5%BF%83%E4%B8%8D%E5%8F%98%E9%87%8F"><span class="toc-text">3.1 两条核心不变量</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-%E6%AD%A3%E5%B8%B8%E5%86%99%E5%85%A5%E8%B7%AF%E5%BE%84%EF%BC%88Write-Path%EF%BC%89"><span class="toc-text">3.2 正常写入路径（Write Path）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-3-%E5%B8%B8%E8%A7%81%E6%97%A5%E5%BF%97%E8%AE%B0%E5%BD%95%E7%B1%BB%E5%9E%8B%E4%B8%8E%E5%B8%A7%E6%A0%BC%E5%BC%8F"><span class="toc-text">3.3 常见日志记录类型与帧格式</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E6%97%A5%E5%BF%97%E7%B2%92%E5%BA%A6%EF%BC%9APhysical-vs-Logical-vs-Physiological"><span class="toc-text">四、日志粒度：Physical vs Logical vs Physiological</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81Checkpoint%EF%BC%88%E6%A3%80%E6%9F%A5%E7%82%B9%EF%BC%89%E4%B8%8E%E6%97%A5%E5%BF%97%E5%9B%9E%E6%94%B6"><span class="toc-text">五、Checkpoint（检查点）与日志回收</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%B4%A9%E6%BA%83%E6%81%A2%E5%A4%8D%E7%AE%97%E6%B3%95%EF%BC%9AARIES-%E4%B8%89%E9%98%B6%E6%AE%B5%E6%A8%A1%E5%9E%8B"><span class="toc-text">六、崩溃恢复算法：ARIES 三阶段模型</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-%E9%98%B6%E6%AE%B5%E4%B8%80%EF%BC%9AAnalysis%EF%BC%88%E5%88%86%E6%9E%90%EF%BC%89"><span class="toc-text">6.1 阶段一：Analysis（分析）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-%E9%98%B6%E6%AE%B5%E4%BA%8C%EF%BC%9ARedo%EF%BC%88%E9%87%8D%E6%94%BE%E5%8E%86%E5%8F%B2-Repeating-History%EF%BC%89"><span class="toc-text">6.2 阶段二：Redo（重放历史 &#x2F; Repeating History）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-3-%E9%98%B6%E6%AE%B5%E4%B8%89%EF%BC%9AUndo%EF%BC%88%E9%80%86%E5%BA%8F%E5%9B%9E%E6%BB%9A%E4%B8%8E-CLR%EF%BC%89"><span class="toc-text">6.3 阶段三：Undo（逆序回滚与 CLR）</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E6%9C%80%E5%B0%8F-WAL-%E5%BC%95%E6%93%8E%E6%A0%B8%E5%BF%83%E5%AE%9E%E7%8E%B0%EF%BC%88Go%EF%BC%89"><span class="toc-text">七、最小 WAL 引擎核心实现（Go）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81%E5%B7%A5%E4%B8%9A%E7%BA%A7%E4%BC%98%E5%8C%96%E4%B8%8E%E5%85%B8%E5%9E%8B%E6%95%B0%E6%8D%AE%E5%BA%93%E5%B7%AE%E5%BC%82"><span class="toc-text">八、工业级优化与典型数据库差异</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B9%9D%E3%80%81%E5%B8%B8%E8%A7%81%E5%B7%A5%E7%A8%8B%E9%99%B7%E9%98%B1%EF%BC%88Pitfalls%EF%BC%89"><span class="toc-text">九、常见工程陷阱（Pitfalls）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8D%81%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">十、总结</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-11.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"/></a><div class="content"><a class="title" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景">黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景</a><time datetime="2026-11-19T22:24:00.000Z" title="发表于 2026-11-20 06:24:00">2026-11-20</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-26.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Rust GPUI 架构解析与高性能原生 GUI 研发指南"/></a><div class="content"><a class="title" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南">Rust GPUI 架构解析与高性能原生 GUI 研发指南</a><time datetime="2026-10-27T22:24:00.000Z" title="发表于 2026-10-28 06:24:00">2026-10-28</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-18.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"/></a><div class="content"><a class="title" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入">Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入</a><time datetime="2026-10-25T22:24:00.000Z" title="发表于 2026-10-26 06:24:00">2026-10-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-32.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark SQL 核心原理解析与实战操作指南"/></a><div class="content"><a class="title" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南">Apache Spark SQL 核心原理解析与实战操作指南</a><time datetime="2026-10-23T22:24:00.000Z" title="发表于 2026-10-24 06:24:00">2026-10-24</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-05.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark (Scala) 核心接口与算子深度解析"/></a><div class="content"><a class="title" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析">Apache Spark (Scala) 核心接口与算子深度解析</a><time datetime="2026-10-21T22:24:00.000Z" title="发表于 2026-10-22 06:24:00">2026-10-22</time></div></div></div></div></div></div></main><footer id="footer" style="background-image: url(/img/cover/default_cover-13.jpg);"><div class="footer-flex"><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">我的轨迹</div><div class="footer-flex-content"><a href="/archives/2023/" target="_blank" title="🆕 2023">🆕 2023</a><a href="/archives/2024/" target="_blank" title="🆒 2024">🆒 2024</a><a href="/archives/2025/" target="_blank" title="👨‍👩‍👦 2025">👨‍👩‍👦 2025</a><a href="/archives/2026/" target="_blank" title="🆙 2026">🆙 2026</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">维度</div><div class="footer-flex-content"><a href="/categories/" target="_blank" title="📁 分类">📁 分类</a><a href="/tags/" target="_blank" title="🔖 标签">🔖 标签</a><a href="/categories/" target="_blank" title="📽️ 时间线">📽️ 时间线</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">其他</div><div class="footer-flex-content"><a href="/shuoshuo" target="_blank" title="💬 说说">💬 说说</a></div></div></div></div><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2023 - 2026 By TeaTang</span><span class="framework-info"><span class="footer-separator">|</span><span>框架 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://hexo.io">Hexo</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.7.3"></script><script src="/js/main.js?v=5.7.3"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload@19.1.3/dist/lazyload.iife.min.js"></script><div class="js-pjax"><script>(() => {
+  const changeScriptToMath = article => {
+    article.querySelectorAll('script[type^="math/tex"]').forEach(el => {
+      const display = /mode=display/.test(el.type)
+      const node = document.createElement(display ? 'div' : 'span')
+      node.textContent = display
+        ? `$$${el.textContent}$$`
+        : `$${el.textContent}$`
+      el.parentNode.replaceChild(node, el)
+    })
+  }
+
+  const loadMathjax = () => {
+    const article = document.getElementById('article-container')
+    if (!article || article.querySelector('.hbe-container')) return
+    changeScriptToMath(article)
+
+    if (!window.MathJax) {
+      window.MathJax = {
+        loader: {
+          load: [
+            // Four font extension packages (optional)
+            //- '[tex]/bbm',
+            //- '[tex]/bboldx',
+            //- '[tex]/dsfont',
+            '[tex]/mhchem',
+            'ui/lazy'
+          ],
+          paths: {
+            'mathjax-newcm': '[mathjax]/../@mathjax/mathjax-newcm-font',
+
+            //- // Four font extension packages (optional)
+            //- 'mathjax-bbm-extension': '[mathjax]/../@mathjax/mathjax-bbm-font-extension',
+            //- 'mathjax-bboldx-extension': '[mathjax]/../@mathjax/mathjax-bboldx-font-extension',
+            //- 'mathjax-dsfont-extension': '[mathjax]/../@mathjax/mathjax-dsfont-font-extension',
+            'mathjax-mhchem-extension': '[mathjax]/../@mathjax/mathjax-mhchem-font-extension'
+          }
+        },
+        output: {
+          font: 'mathjax-newcm',
+        },
+        tex: {
+          inlineMath: [['$', '$'], ['\\(', '\\)']],
+          tags: 'none',
+          packages: {
+            '[+]': [
+              'mhchem'
+            ]
+          }
+        },
+        chtml: {
+          scale: 1.1
+        },
+        options: {
+          lazyMargin: '200px',
+          enableMenu: true,
+          menuOptions: {
+            settings: {
+              enrich: false  // Turn off Braille and voice narration text automatic generation
+            }
+          },
+        }
+      }
+
+      const script = document.createElement('script')
+      script.src = 'https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-mml-chtml.min.js'
+      script.id = 'MathJax-script'
+      script.async = true
+      document.head.appendChild(script)
+    } else {
+      MathJax.typesetClear()
+      MathJax.typesetPromise([ article ])
+    }
+  }
+
+  btf.addGlobalFn('encrypt', loadMathjax, 'mathjax')
+  if (window.pjax) loadMathjax()
+  else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadMathjax)
+  else loadMathjax()
+})()</script><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}<\/body><\/html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (false) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@12.4.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (theme in value) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const destroyChart = canvas => {
+    const chart = canvas && window.Chart && Chart.getChart(canvas)
+    if (chart) chart.destroy()
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, destroy its chart and remove it to avoid rendering duplicates
+      if (existingCanvas) {
+        destroyChart(existingCanvas)
+        existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Destroy all charts before navigating away to avoid leaks
+  btf.addGlobalFn('pjaxSendOnce', () => {
+    document.querySelectorAll('.chartjs-wrap canvas').forEach(destroyChart)
+  }, 'chartjs')
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/btf.js"></script><script data-pjax src="/self/wordcloud.js"></script><canvas class="fireworks" mobile="false"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/fireworks.min.js"></script><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-ribbon.min.js" size="40" alpha="0.4" zIndex="1000" mobile="false" data-click="ture"></script><script id="canvas_nest" defer="defer" color="0,200,200" opacity="0.7" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js" defer="defer"></script><script>document.addEventListener('DOMContentLoaded', () => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([data-fancybox])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: false,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => {
+      try {
+        fn()
+      } catch (err) {
+        console.debug('Pjax callback failed:', err)
+      }
+    })
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      if (!item.parentNode) return
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || ''
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    const responseURL = e.request && e.request.responseURL
+    if (e.request && e.request.status === 404) {
+      true
+        ? pjax.loadUrl('/404.html')
+        : responseURL && (window.location.href = responseURL)
+    } else if (responseURL) {
+      window.location.href = responseURL
+    }
+  })
+})</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章" type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.7.3"></script></div></div></body></html>
