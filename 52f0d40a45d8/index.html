@@ -1,0 +1,1045 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>LangGraph 常用编排模式详解：ReAct、Supervisor 与 Plan-Execute | 1024 维度</title><meta name="author" content="TeaTang"><meta name="copyright" content="TeaTang"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="LangGraph 编排模式（Orchestration Patterns） 是指基于**有状态有向循环图（Stateful Directed Cyclic Graph）构建大语言模型（LLM）应用时，对控制流（由谁在何时执行）与数据流（状态如何合并与隔离）**的标准化架构抽象。与仅支持无环流水线（DAG）的传统调用链不同，LangGraph 借鉴 Pregel 批量同步并行（BSP）模型，原生">
+<meta property="og:type" content="article">
+<meta property="og:title" content="LangGraph 常用编排模式详解：ReAct、Supervisor 与 Plan-Execute">
+<meta property="og:url" content="https://blog.tbf1211.xx.kg/52f0d40a45d8/index.html">
+<meta property="og:site_name" content="1024 维度">
+<meta property="og:description" content="LangGraph 编排模式（Orchestration Patterns） 是指基于**有状态有向循环图（Stateful Directed Cyclic Graph）构建大语言模型（LLM）应用时，对控制流（由谁在何时执行）与数据流（状态如何合并与隔离）**的标准化架构抽象。与仅支持无环流水线（DAG）的传统调用链不同，LangGraph 借鉴 Pregel 批量同步并行（BSP）模型，原生">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-30.jpg">
+<meta property="article:published_time" content="2025-11-20T22:24:00.000Z">
+<meta property="article:modified_time" content="2026-12-27T12:35:54.774Z">
+<meta property="article:author" content="TeaTang">
+<meta property="article:tag" content="2025">
+<meta property="article:tag" content="AI">
+<meta property="article:tag" content="LLM">
+<meta property="article:tag" content="LangChain">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-30.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "LangGraph 常用编排模式详解：ReAct、Supervisor 与 Plan-Execute",
+  "url": "https://blog.tbf1211.xx.kg/52f0d40a45d8/",
+  "image": "https://blog.tbf1211.xx.kg/img/cover/default_cover-30.jpg",
+  "datePublished": "2025-11-20T22:24:00.000Z",
+  "dateModified": "2026-12-27T12:35:54.774Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "TeaTang",
+      "url": "https://blog.tbf1211.xx.kg"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon-1.ico"><link rel="canonical" href="https://blog.tbf1211.xx.kg/52f0d40a45d8/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//fonts.googleapis.com" crossorigin=""/><meta name="google-site-verification" content="NdIUXAOVyGnnBhcrip0ksCawbdAzT0hlBZDE9u4jx6k"/><meta name="msvalidate.01" content="567E47D75E8DCF1282B9623AD914701E"/><meta name="baidu-site-verification" content="code-pE5rnuxcfD"/><link rel="stylesheet" href="/css/index.css?v=5.7.3"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const hour = new Date().getHours()
+          const start = 6
+          const end = 7
+          const isNight =
+            start < end
+                ? hour < start || hour >= end
+                : hour >= start || hour < end
+          if (theme === undefined) isNight ? activateDarkMode() : activateLightMode()
+          else theme === 'light' ? activateLightMode() : activateDarkMode()
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Titillium+Web&amp;display=swap" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":false,"top_n_per_article":1,"unescape":false,"pagination":{"enable":true,"hitsPerPage":8},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":400,"highlightFullpage":true,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: true,
+    post: true
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: {"limitCount":150,"languages":{"author":"作者: TeaTang","link":"链接: ","source":"来源: 1024 维度","info":"著作权归作者所有。商业转载请联系作者获得授权，非商业转载请注明出处。"}},
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.1/dist/infinitegrid.min.js',
+    buttonText: '加载更多',
+    errorText: '画廊加载失败'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: true,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'LangGraph 常用编排模式详解：ReAct、Supervisor 与 Plan-Execute',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="preconnect" href="https://jsd.012700.xyz"><link href="/self/btf.css" rel="stylesheet"><meta name="generator" content="Hexo 7.3.0"><link rel="alternate" href="/atom.xml" title="1024 维度" type="application/atom+xml">
+</head><body><script>window.__TAG_DATA__={"2023":198,"2024":195,"2025":237,"2026":110,"Godot":3,"GUI":1,"身份认证":4,"Hysteria2":2,"开发工具":37,"Ai":1,"JVM":2,"Electron":1,"FRP":1,"NumPy":2,"代理协议":15,"科学计算":1,"CMI":1,"Grafana":3,"DNS":1,"日志":1,"计算机网络":130,"LangChain":12,"HLS":3,"区块链":13,"Nginx":2,"Requests":1,"网络技术":38,"goroutine":16,"Pinia":2,"WebGL":4,"OpenCV":1,"网络爬虫":2,"SQLite":2,"测试":8,"认证":1,"PayFi":2,"KCP":1,"信息技术":2,"编程范式":14,"游戏技术":1,"嵌入式系统":32,"XML":1,"数据处理":2,"Shadowsocks":1,"HTTPS":2,"算法":9,"世纪难题":1,"API":3,"HTMX":1,"几何":2,"WebSocket":2,"原型链":1,"OAuth2.0":1,"Git":11,"编程语法":24,"依赖注入":1,"性能优化":2,"泛型":6,"RTSP":1,"传统医学":2,"前端技术":95,"微服务":3,"Vercel":4,"哈希算法":3,"VLESS":3,"AS4837/AS9929":1,"装饰器":1,"硬件编程":32,"跨域":1,"Pandas":1,"AI":57,"编码解码":2,"构图":2,"Gin":1,"SQL":1,"TLS":5,"消息队列":1,"Pydantic":1,"桌面开发":3,"React":8,"负载均衡":2,"NAS":6,"Telegram":1,"音乐":11,"产后知识":12,"儿童教育":7,"数据校验":3,"Prompt":1,"模板引擎":2,"JavaScript":49,"Metasploit":3,"lxml":1,"函数式编程":5,"心理学":2,"编程规范":2,"TUIC":1,"Golang":83,"GDScript":3,"P2P":1,"Loki":2,"Msfvenom":1,"提示词":1,"匹配模式":1,"NoSQL":1,"反盗版":1,"元编程":3,"对称加密":3,"REALITY":1,"NAT":1,"现代医学":5,"分布式系统":12,"随机数":2,"内存泄漏":4,"编程技巧":7,"网络设备":3,"分布式":1,"去中心化":13,"简谱":3,"乐理":11,"ORM":7,"限流算法":1,"程序设计":110,"数学":4,"游戏开发":5,"中间件":10,"开源协议":1,"Vue":11,"SOCKS5":1,"大数据":1,"开发框架":1,"Redis":4,"Scala":5,"Three.js":2,"TresJS":1,"Arduino":3,"疫苗":3,"比特币":1,"设计模式":2,"Unicode":2,"UUID":2,"防火墙":3,"循环依赖":2,"Solr":3,"项目构建":31,"计算机视觉":8,"LLM":37,"ANN":5,"ESP32单片机":10,"VMess":1,"PHP":8,"Web影音":5,"单词记忆":18,"TCP/IP":1,"Lint":4,"Less":1,"加密算法":12,"Windows":9,"网络安全":24,"指针":1,"Linux":26,"RPC":2,"硬件协议":6,"Cron":2,"容器技术":5,"Beautiful Soup":1,"BaaS":1,"WebDAV":1,"Web3.0":13,"并发编程":14,"文件系统":4,"网络编程":1,"Web技术":17,"英语学习":18,"macOS":20,"Node.js":10,"ETH":4,"C/C++":2,"XPath":1,"数据结构":18,"协程":1,"Prometheus":4,"GC":5,"图像处理":1,"虚拟机":3,"帧率":1,"编码规范":32,"拥塞控制算法":1,"学习技巧":5,"云服务":18,"HTML":7,"非对称加密":1,"异步编程":7,"AWS":1,"JDBC":3,"硬件相关":7,"名著":6,"RAG":6,"哈希表":3,"CN2":1,"Axios":1,"Shell":5,"MySQL":4,"Cloudflare":3,"TanStackQuery":1,"浏览器扩展":1,"Makefile":3,"Rust":25,"Hyper-V":2,"log":1,"Stylus":1,"Sass":1,"移动开发":5,"gRPC":1,"Gateway":1,"渗透测试":5,"进程管理":3,"TailwindCSS":1,"ESP-IDF":2,"TCP":2,"Ubuntu":1,"Java":40,"WebAssembly":1,"逆向工程":2,"Vite":2,"Web":7,"艺术":11,"Python":49,"源码分析":1,"PostgreSQL":4,"代码质量":4,"电影":3,"CI/CD":20,"RAID":2,"网络协议":41,"UDP":3,"数据库":6,"TypeScript":12,"AEAD":1,"数据监控":5,"包管理":8,"Spring":2,"Lean":1,"Netlify":1,"Serverless":14,"Trojan":1,"PostCSS":1,"Monorepo":2,"身份验证":1,"Kubernetes":1,"HTTP":7,"语言版本":6,"WebView":1,"NIO":3,"GitHub":3,"爬虫":2,"电子元件":6,"Next.js":3,"命令行":15,"cache":2,"DHCP":1,"STUN":1,"医学知识":24,"Docker":11,"闭包":4,"Flutter":1,"重放攻击":1,"CSS":9,"WSL2":1,"Markdown":4,"代码生成":7,"向量":14,"Promise":6,"Server":5,"符号语法":4};</script><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">746</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">274</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg fixed" id="page-header" style="background-image: url(/img/cover/default_cover-30.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">1024 维度</span></a><a class="nav-page-title" href="/"><span class="site-name">LangGraph 常用编排模式详解：ReAct、Supervisor 与 Plan-Execute</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">LangGraph 常用编排模式详解：ReAct、Supervisor 与 Plan-Execute</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2025-11-20T22:24:00.000Z" title="发表于 2025-11-21 06:24:00">2025-11-21</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/AI/">AI</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/AI/%E5%BC%80%E5%8F%91%E6%A1%86%E6%9E%B6/">开发框架</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">5719</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>24 分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p><strong>LangGraph 编排模式（Orchestration Patterns）</strong> 是指基于**有状态有向循环图（Stateful Directed Cyclic Graph）<strong>构建大语言模型（LLM）应用时，对</strong>控制流（由谁在何时执行）<strong>与</strong>数据流（状态如何合并与隔离）**的标准化架构抽象。与仅支持无环流水线（DAG）的传统调用链不同，LangGraph 借鉴 Pregel 批量同步并行（BSP）模型，原生支持循环迭代、条件路由、动态并发扇出、持久化检查点与人工中断（Human-in-the-Loop）。</p>
+</blockquote>
+<div class="note info flat"><p>核心权衡：Agent 编排的本质是在**确定性（可预测、低延迟、易审计）<strong>与</strong>自主性（适应开放式任务与动态纠错）**之间定位工程平衡点。复杂度更高的多智能体拓扑并不自动带来更优效果——能用单节点或确定性工作流解决的问题，不应引入不必要的自治循环。</p>
+</div>
+<hr>
+<h2 id="一、LangGraph-编排的形式化执行模型"><a href="#一、LangGraph-编排的形式化执行模型" class="headerlink" title="一、LangGraph 编排的形式化执行模型"></a>一、LangGraph 编排的形式化执行模型</h2><h3 id="1-1-核心概念定义"><a href="#1-1-核心概念定义" class="headerlink" title="1.1 核心概念定义"></a>1.1 核心概念定义</h3><p>在深入具体模式前，先明确构成所有 LangGraph 编排拓扑的五个基础原语：</p>
+<ul>
+<li><strong>State（共享状态）</strong>：贯穿整张图的结构化数据契约（通常定义为 <code>TypedDict</code>、<code>dataclass</code> 或 Pydantic 模型）。状态字段可绑定<strong>归约函数（Reducer）</strong>（如 <code>operator.add</code> 或 <code>add_messages</code>），否则默认采用覆写语义（Last-Write-Wins）。</li>
+<li><strong>Node（执行节点）</strong>：接收当前状态并返回**局部状态增量（Partial State Update）**的纯 Python&#x2F;异步函数，也可以是一张封装完成的子图（Subgraph）。</li>
+<li><strong>Edge 与 Conditional Edge（边与条件边）</strong>：定义节点间的拓扑转移。普通边表达确定性顺序流转；条件边在运行时读取状态并动态返回下一跳节点名（或并发 <code>Send</code> 指令列表）。</li>
+<li><strong><code>Command</code> 原语</strong>：将**状态更新（<code>update</code>）<strong>与</strong>动态路由跳转（<code>goto</code>）**合二为一的返回值对象，避免为每个路由逻辑额外编写冗余的条件边函数，尤其适用于多智能体间的交接与跨子图跳转。</li>
+<li><strong><code>Send</code> 原语</strong>：用于在运行时动态发起**扇出（Fan-out）<strong>并发任务，将主状态切片为多个独立子负载派发至同一 Worker 节点并行执行，再通过 Reducer 自动完成</strong>扇入（Fan-in）**聚合。</li>
+</ul>
+<h3 id="1-2-超步（Superstep）状态转移模型"><a href="#1-2-超步（Superstep）状态转移模型" class="headerlink" title="1.2 超步（Superstep）状态转移模型"></a>1.2 超步（Superstep）状态转移模型</h3><p>在 LangGraph 运行时中，图的执行按离散的<strong>超步（Superstep）</strong> $t &#x3D; 0, 1, 2, \dots$ 推进。设第 $t$ 步的全局状态为 $S_t$，当前激活的节点集合为 $\mathcal{A}_t$。每个激活节点 $v \in \mathcal{A}_t$ 并行计算局部更新 $\Delta_v &#x3D; f_v(S_t)$，随后系统在超步边界通过各字段对应的归约运算符 $\oplus$ 统一提交新状态：</p>
+<p>$$S_{t+1} &#x3D; S_t \oplus \big(\bigoplus_{v \in \mathcal{A}_t} \Delta_v\big)$$</p>
+<p>当下一步待激活节点集合 $\mathcal{A}_{t+1} &#x3D; \emptyset$（或显式到达 <code>END</code>）时，图执行终止。若超过预设的 <code>recursion_limit</code>（最大超步阈值），运行时抛出 <code>GraphRecursionError</code>，从框架层面兜底防止死循环。</p>
+<hr>
+<h2 id="二、闭环-ReAct-模式（Reasoning-Acting-Loop）"><a href="#二、闭环-ReAct-模式（Reasoning-Acting-Loop）" class="headerlink" title="二、闭环 ReAct 模式（Reasoning + Acting Loop）"></a>二、闭环 ReAct 模式（Reasoning + Acting Loop）</h2><h3 id="2-1-定义与运行机制"><a href="#2-1-定义与运行机制" class="headerlink" title="2.1 定义与运行机制"></a>2.1 定义与运行机制</h3><p><strong>ReAct（Reasoning and Acting）</strong> 是单智能体最经典的闭环编排模式。其核心思想是让 LLM 在**推理（生成思考与工具调用指令）<strong>与</strong>行动（在外部环境中执行工具并获取观察结果 Observation）**之间交替迭代，直到模型判定信息充分、不再发起工具调用并输出最终答复。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+    S([&quot;START&quot;]) --&gt; R[&quot;reason (LLM 决策)&quot;]
+    R --&gt;|&quot;AIMessage 含 tool_calls&quot;| T[&quot;tools (执行工具)&quot;]
+    T --&gt;|&quot;回填 ToolMessage&quot;| R
+  </pre></div>
+
+<p>闭环 ReAct 依赖三个关键工程机制：</p>
+<ol>
+<li><strong>消息归约器（<code>add_messages</code>）</strong>：按消息 ID 追加或原地更新 <code>AIMessage</code> 与 <code>ToolMessage</code>，保证工具调用 ID（<code>tool_call_id</code>）与观察结果严格成对，满足模型 API 的上下文契约。</li>
+<li><strong>并行工具调用（Parallel Tool Calling）</strong>：单次 <code>AIMessage</code> 可包含多个 <code>tool_calls</code>，<code>tools</code> 节点并发执行后一次性将所有 <code>ToolMessage</code> 回填给下一轮推理，降低往返超步数。</li>
+<li><strong>错误反馈而非进程崩溃</strong>：外部 API 超时或参数校验失败时，不应让异常直接击穿图执行；应捕获异常并封装为带错误详情的 <code>ToolMessage</code> 回填给 LLM，使其有机会在下一闭环中修正参数或切换备选工具。</li>
+</ol>
+<h3 id="2-2-标准-StateGraph-实现"><a href="#2-2-标准-StateGraph-实现" class="headerlink" title="2.2 标准 StateGraph 实现"></a>2.2 标准 <code>StateGraph</code> 实现</h3><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">from</span> typing <span class="keyword">import</span> Annotated, Literal, TypedDict</span><br><span class="line"></span><br><span class="line"><span class="keyword">from</span> langchain_core.messages <span class="keyword">import</span> AnyMessage, ToolMessage</span><br><span class="line"><span class="keyword">from</span> langchain_core.tools <span class="keyword">import</span> BaseTool</span><br><span class="line"><span class="keyword">from</span> langgraph.graph <span class="keyword">import</span> END, START, StateGraph</span><br><span class="line"><span class="keyword">from</span> langgraph.graph.message <span class="keyword">import</span> add_messages</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">ReActState</span>(<span class="title class_ inherited__">TypedDict</span>):</span><br><span class="line">    messages: Annotated[<span class="built_in">list</span>[AnyMessage], add_messages]</span><br><span class="line">    step_count: <span class="built_in">int</span></span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">build_react_graph</span>(<span class="params">llm, tools: <span class="built_in">list</span>[BaseTool], max_steps: <span class="built_in">int</span> = <span class="number">12</span></span>):</span><br><span class="line">    llm_with_tools = llm.<span class="title function_ invoke__">bind_tools</span>(tools)</span><br><span class="line">    tools_by_name = &#123;tool.<span class="property">name</span>: tool <span class="keyword">for</span> tool <span class="keyword">in</span> tools&#125;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">reason</span>(<span class="params">state: ReActState</span>) -&gt; <span class="built_in">dict</span>:</span><br><span class="line">        response = llm_with_tools.<span class="title function_ invoke__">invoke</span>(state[<span class="string">&quot;messages&quot;</span>])</span><br><span class="line">        <span class="keyword">return</span> &#123;</span><br><span class="line">            <span class="string">&quot;messages&quot;</span>: [response],</span><br><span class="line">            <span class="string">&quot;step_count&quot;</span>: state[<span class="string">&quot;step_count&quot;</span>] + <span class="number">1</span>,</span><br><span class="line">        &#125;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">execute_tools</span>(<span class="params">state: ReActState</span>) -&gt; <span class="built_in">dict</span>:</span><br><span class="line">        last_msg = state[<span class="string">&quot;messages&quot;</span>][-<span class="number">1</span>]</span><br><span class="line">        tool_messages: <span class="built_in">list</span>[ToolMessage] = []</span><br><span class="line">        <span class="keyword">for</span> call <span class="keyword">in</span> last_msg.<span class="property">tool_calls</span>:</span><br><span class="line">            tool = tools_by_name.<span class="title function_ invoke__">get</span>(call[<span class="string">&quot;name&quot;</span>])</span><br><span class="line">            <span class="keyword">if</span> tool <span class="keyword">is</span> <span class="literal">None</span>:</span><br><span class="line">                content = <span class="string">f&quot;Error: unknown tool &#x27;<span class="subst">&#123;call[<span class="string">&#x27;name&#x27;</span>]&#125;</span>&#x27;&quot;</span></span><br><span class="line">            <span class="keyword">else</span>:</span><br><span class="line">                <span class="keyword">try</span>:</span><br><span class="line">                    result = tool.<span class="title function_ invoke__">invoke</span>(call[<span class="string">&quot;args&quot;</span>])</span><br><span class="line">                    content = <span class="built_in">str</span>(result)</span><br><span class="line">                <span class="keyword">except</span> Exception <span class="keyword">as</span> exc:</span><br><span class="line">                    <span class="comment"># 将错误作为 Observation 反馈给模型，支持闭环自愈</span></span><br><span class="line">                    content = <span class="string">f&quot;ToolExecutionError: <span class="subst">&#123;exc&#125;</span>&quot;</span></span><br><span class="line">            tool_messages.<span class="title function_ invoke__">append</span>(</span><br><span class="line">                ToolMessage(content=content, tool_call_id=call[<span class="string">&quot;id&quot;</span>])</span><br><span class="line">            )</span><br><span class="line">        <span class="keyword">return</span> &#123;<span class="string">&quot;messages&quot;</span>: tool_messages&#125;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">should_continue</span>(<span class="params">state: ReActState</span>) -&gt; <span class="type">Literal</span>[<span class="string">&quot;tools&quot;</span>, <span class="string">&quot;__end__&quot;</span>]:</span><br><span class="line">        <span class="keyword">if</span> state[<span class="string">&quot;step_count&quot;</span>] &gt;= max_steps:</span><br><span class="line">            <span class="keyword">return</span> END</span><br><span class="line">        last_msg = state[<span class="string">&quot;messages&quot;</span>][-<span class="number">1</span>]</span><br><span class="line">        <span class="keyword">if</span> <span class="built_in">getattr</span>(last_msg, <span class="string">&quot;tool_calls&quot;</span>, <span class="literal">None</span>):</span><br><span class="line">            <span class="keyword">return</span> <span class="string">&quot;tools&quot;</span></span><br><span class="line">        <span class="keyword">return</span> END</span><br><span class="line"></span><br><span class="line">    builder = StateGraph(ReActState)</span><br><span class="line">    builder.<span class="title function_ invoke__">add_node</span>(<span class="string">&quot;reason&quot;</span>, reason)</span><br><span class="line">    builder.<span class="title function_ invoke__">add_node</span>(<span class="string">&quot;tools&quot;</span>, execute_tools)</span><br><span class="line"></span><br><span class="line">    builder.<span class="title function_ invoke__">add_edge</span>(START, <span class="string">&quot;reason&quot;</span>)</span><br><span class="line">    builder.<span class="title function_ invoke__">add_conditional_edges</span>(<span class="string">&quot;reason&quot;</span>, should_continue, [<span class="string">&quot;tools&quot;</span>, END])</span><br><span class="line">    builder.<span class="title function_ invoke__">add_edge</span>(<span class="string">&quot;tools&quot;</span>, <span class="string">&quot;reason&quot;</span>)</span><br><span class="line">    <span class="keyword">return</span> builder.<span class="title function_ invoke__">compile</span>()</span><br></pre></td></tr></table></figure>
+
+<h3 id="2-3-适用边界与固有局限"><a href="#2-3-适用边界与固有局限" class="headerlink" title="2.3 适用边界与固有局限"></a>2.3 适用边界与固有局限</h3><ul>
+<li><strong>优势</strong>：结构极简、通用性强，适合工具数量可控（通常 ≤ 10–15 个）、任务路径高度依赖中间观察结果的开放式问答与排障场景。</li>
+<li><strong>局限</strong>：<ul>
+<li><strong>短视决策（Greedy Horizon）</strong>：每次只规划下一步动作，缺乏全局视角，面对多阶段长程任务容易偏航或重复调用。</li>
+<li><strong>上下文线性膨胀</strong>：每轮完整 <code>ToolMessage</code>（如网页正文、SQL 大结果集）持续堆积在 <code>messages</code> 中，拉高延迟、Token 成本并诱发注意力稀释（Lost in the Middle）。</li>
+<li><strong>工具选择退化</strong>：当单节点绑定的工具过多且语义重叠时，工具误选率显著上升——这正是拆分多智能体（如 Supervisor 模式）的核心动因。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="三、Supervisor-模式（中心化主管多智能体）"><a href="#三、Supervisor-模式（中心化主管多智能体）" class="headerlink" title="三、Supervisor 模式（中心化主管多智能体）"></a>三、Supervisor 模式（中心化主管多智能体）</h2><h3 id="3-1-定义与拓扑结构"><a href="#3-1-定义与拓扑结构" class="headerlink" title="3.1 定义与拓扑结构"></a>3.1 定义与拓扑结构</h3><p><strong>Supervisor 模式</strong>是一种经典的<strong>星型（Hub-and-Spoke）中心化编排架构</strong>。系统由一个全局协调者 <strong>Supervisor（主管节点）</strong> 和若干职责单一的 <strong>Worker（领域专精智能体&#x2F;子图）</strong> 组成：</p>
+<ul>
+<li>Supervisor <strong>不直接执行具体领域工具</strong>，仅负责理解全局目标、委派下一跳 Worker，以及在满足完成条件时汇总终止；</li>
+<li>每个 Worker 仅挂载本领域的少量工具与专属提示词，执行完毕后<strong>将控制权交回 Supervisor</strong>，形成多智能体闭环。</li>
+</ul>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TD
+    S([&quot;START&quot;]) --&gt; Sup[&quot;Supervisor (路由与全局监控)&quot;]
+    Sup --&gt;|&quot;task: 检索指标&quot;| W1[&quot;Researcher Agent&quot;]
+    Sup --&gt;|&quot;task: 编写并运行脚本&quot;| W2[&quot;Coder Agent&quot;]
+    Sup --&gt;|&quot;task: 汇总撰写&quot;| W3[&quot;Writer Agent&quot;]
+    W1 --&gt;|&quot;返回结果 &#x2F; Command&quot;| Sup
+    W2 --&gt;|&quot;返回结果 &#x2F; Command&quot;| Sup
+    W3 --&gt;|&quot;返回结果 &#x2F; Command&quot;| Sup
+    Sup --&gt;|&quot;next &#x3D; FINISH&quot;| E([&quot;END&quot;])
+  </pre></div>
+
+<h3 id="3-2-关键架构设计决策"><a href="#3-2-关键架构设计决策" class="headerlink" title="3.2 关键架构设计决策"></a>3.2 关键架构设计决策</h3><p>生产落地 Supervisor 模式时，以下三个工程决策直接决定系统质量：</p>
+<ol>
+<li><strong>结构化路由输出（Structured Routing）</strong>：不要让 Supervisor 输出自然语言再用正则提取下一跳；应通过 <code>with_structured_output(RouterDecision)</code> 强制返回枚举类型 <code>Literal[&quot;researcher&quot;, &quot;coder&quot;, &quot;FINISH&quot;]</code>，确保路由决策在语法层 100% 合法。</li>
+<li><strong>上下文隔离策略（Context Forwarding Policy）</strong>：<ul>
+<li><em>全量历史共享</em>：所有 Worker 读取同一份 <code>messages</code> 列表。实现简单、信息无损，但 Worker 容易受无关领域中间噪声干扰，且 Token 开销呈平方级增长。</li>
+<li><em>任务摘要委派</em>（推荐用于生产）：Supervisor 在路由决策中显式生成精炼的 <code>instruction</code> 仅传给目标 Worker；Worker 在私有状态中完成内部 ReAct 循环后，仅将<strong>最终结论消息</strong>回写至主图 <code>messages</code>。</li>
+</ul>
+</li>
+<li><strong>防止“乒乓死循环”（Ping-Pong Loop）</strong>：常见故障是 <code>Supervisor -&gt; Worker A -&gt; Supervisor -&gt; Worker A</code> 反复拉扯。缓解手段包括：在路由 Schema 中强制要求输出 <code>reasoning</code> 与当前缺口、在状态中维护 <code>visited_workers</code> 或 <code>delegation_count</code> 硬上限。</li>
+</ol>
+<h3 id="3-3-基于-Command-的现代实现"><a href="#3-3-基于-Command-的现代实现" class="headerlink" title="3.3 基于 Command 的现代实现"></a>3.3 基于 <code>Command</code> 的现代实现</h3><p>使用 <code>Command[Literal[...]]</code> 可以将路由状态更新与节点跳转内聚在节点内部，代码结构更清晰：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">from</span> typing <span class="keyword">import</span> Annotated, Literal, TypedDict</span><br><span class="line"></span><br><span class="line"><span class="keyword">from</span> langchain_core.messages <span class="keyword">import</span> AIMessage, AnyMessage, HumanMessage, SystemMessage</span><br><span class="line"><span class="keyword">from</span> langgraph.graph <span class="keyword">import</span> END, START, StateGraph</span><br><span class="line"><span class="keyword">from</span> langgraph.graph.message <span class="keyword">import</span> add_messages</span><br><span class="line"><span class="keyword">from</span> langgraph.types <span class="keyword">import</span> Command</span><br><span class="line"><span class="keyword">from</span> pydantic <span class="keyword">import</span> BaseModel, Field</span><br><span class="line"></span><br><span class="line">WorkerName = <span class="type">Literal</span>[<span class="string">&quot;researcher&quot;</span>, <span class="string">&quot;coder&quot;</span>, <span class="string">&quot;FINISH&quot;</span>]</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">SupervisorState</span>(<span class="title class_ inherited__">TypedDict</span>):</span><br><span class="line">    messages: Annotated[<span class="built_in">list</span>[AnyMessage], add_messages]</span><br><span class="line">    next_instruction: <span class="built_in">str</span></span><br><span class="line">    delegations: <span class="built_in">int</span></span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">RouteDecision</span>(<span class="title class_ inherited__">BaseModel</span>):</span><br><span class="line">    reasoning: <span class="built_in">str</span> = Field(description=<span class="string">&quot;当前进度评估与委派依据&quot;</span>)</span><br><span class="line">    next_worker: WorkerName = Field(description=<span class="string">&quot;下一跳执行者，任务完成时返回 FINISH&quot;</span>)</span><br><span class="line">    instruction: <span class="built_in">str</span> = Field(default=<span class="string">&quot;&quot;</span>, description=<span class="string">&quot;下发给目标 Worker 的精炼子任务指令&quot;</span>)</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">build_supervisor_graph</span>(<span class="params">supervisor_llm, researcher_graph, coder_graph, max_delegations: <span class="built_in">int</span> = <span class="number">8</span></span>):</span><br><span class="line">    router_llm = supervisor_llm.<span class="title function_ invoke__">with_structured_output</span>(RouteDecision)</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">supervisor</span>(<span class="params"></span></span><br><span class="line"><span class="params">        state: SupervisorState,</span></span><br><span class="line"><span class="params">    </span>) -&gt; Command[<span class="type">Literal</span>[<span class="string">&quot;researcher&quot;</span>, <span class="string">&quot;coder&quot;</span>, <span class="string">&quot;__end__&quot;</span>]]:</span><br><span class="line">        <span class="keyword">if</span> state[<span class="string">&quot;delegations&quot;</span>] &gt;= max_delegations:</span><br><span class="line">            <span class="keyword">return</span> Command(</span><br><span class="line">                update=&#123;<span class="string">&quot;messages&quot;</span>: [AIMessage(content=<span class="string">&quot;已达最大委派次数，基于现有结果结束。&quot;</span>)]&#125;,</span><br><span class="line">                goto=END,</span><br><span class="line">            )</span><br><span class="line"></span><br><span class="line">        sys_prompt = SystemMessage(</span><br><span class="line">            content=(</span><br><span class="line">                <span class="string">&quot;你是多智能体主管。可选执行者：researcher（信息检索）、coder（代码分析与计算）。&quot;</span></span><br><span class="line">                <span class="string">&quot;若已有足够信息回答用户问题，请返回 FINISH。&quot;</span></span><br><span class="line">            )</span><br><span class="line">        )</span><br><span class="line">        decision: RouteDecision = router_llm.<span class="title function_ invoke__">invoke</span>([sys_prompt, *state[<span class="string">&quot;messages&quot;</span>]])</span><br><span class="line"></span><br><span class="line">        <span class="keyword">if</span> decision.<span class="property">next_worker</span> == <span class="string">&quot;FINISH&quot;</span>:</span><br><span class="line">            <span class="keyword">return</span> Command(goto=END)</span><br><span class="line"></span><br><span class="line">        <span class="keyword">return</span> Command(</span><br><span class="line">            update=&#123;</span><br><span class="line">                <span class="string">&quot;next_instruction&quot;</span>: decision.<span class="property">instruction</span>,</span><br><span class="line">                <span class="string">&quot;delegations&quot;</span>: state[<span class="string">&quot;delegations&quot;</span>] + <span class="number">1</span>,</span><br><span class="line">            &#125;,</span><br><span class="line">            goto=decision.<span class="property">next_worker</span>,</span><br><span class="line">        )</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">make_worker_node</span>(<span class="params">name: <span class="built_in">str</span>, worker_subgraph</span>):</span><br><span class="line">        <span class="keyword">def</span> <span class="title function_">worker_node</span>(<span class="params">state: SupervisorState</span>) -&gt; Command[<span class="type">Literal</span>[<span class="string">&quot;supervisor&quot;</span>]]:</span><br><span class="line">            <span class="comment"># 上下文隔离：仅传入 Supervisor 提炼的当前子任务指令</span></span><br><span class="line">            sub_result = worker_subgraph.<span class="title function_ invoke__">invoke</span>(</span><br><span class="line">                &#123;<span class="string">&quot;messages&quot;</span>: [HumanMessage(content=state[<span class="string">&quot;next_instruction&quot;</span>])]&#125;</span><br><span class="line">            )</span><br><span class="line">            final_reply = sub_result[<span class="string">&quot;messages&quot;</span>][-<span class="number">1</span>].<span class="property">content</span></span><br><span class="line">            <span class="keyword">return</span> Command(</span><br><span class="line">                update=&#123;<span class="string">&quot;messages&quot;</span>: [AIMessage(content=final_reply, name=name)]&#125;,</span><br><span class="line">                goto=<span class="string">&quot;supervisor&quot;</span>,</span><br><span class="line">            )</span><br><span class="line">        <span class="keyword">return</span> worker_node</span><br><span class="line"></span><br><span class="line">    builder = StateGraph(SupervisorState)</span><br><span class="line">    builder.<span class="title function_ invoke__">add_node</span>(<span class="string">&quot;supervisor&quot;</span>, supervisor)</span><br><span class="line">    builder.<span class="title function_ invoke__">add_node</span>(<span class="string">&quot;researcher&quot;</span>, make_worker_node(<span class="string">&quot;researcher&quot;</span>, researcher_graph))</span><br><span class="line">    builder.<span class="title function_ invoke__">add_node</span>(<span class="string">&quot;coder&quot;</span>, make_worker_node(<span class="string">&quot;coder&quot;</span>, coder_graph))</span><br><span class="line"></span><br><span class="line">    builder.<span class="title function_ invoke__">add_edge</span>(START, <span class="string">&quot;supervisor&quot;</span>)</span><br><span class="line">    <span class="keyword">return</span> builder.<span class="title function_ invoke__">compile</span>()</span><br></pre></td></tr></table></figure>
+
+<h3 id="3-4-优缺点分析"><a href="#3-4-优缺点分析" class="headerlink" title="3.4 优缺点分析"></a>3.4 优缺点分析</h3><ul>
+<li><strong>优势</strong>：职责边界清晰、工具集按领域解耦、控制流高度可观测与可审计（所有调度均收敛于主管节点）；便于独立测试和替换单个 Worker 子图。</li>
+<li><strong>劣势</strong>：<strong>所有子步骤必须经由 Supervisor 中转</strong>，额外增加 LLM 调度延迟与 Token 消耗；随着 Worker 数量超过 6–8 个，Supervisor 本身也会面临路由混淆瓶颈（此时可演进为层级化团队结构）。</li>
+</ul>
+<hr>
+<h2 id="四、Plan-and-Execute-模式（规划-执行-重规划）"><a href="#四、Plan-and-Execute-模式（规划-执行-重规划）" class="headerlink" title="四、Plan-and-Execute 模式（规划-执行-重规划）"></a>四、Plan-and-Execute 模式（规划-执行-重规划）</h2><h3 id="4-1-定义与核心动机"><a href="#4-1-定义与核心动机" class="headerlink" title="4.1 定义与核心动机"></a>4.1 定义与核心动机</h3><p><strong>Plan-and-Execute</strong> 将智能体的认知过程显式解耦为三个独立阶段，形成<strong>战略规划—战术执行—动态修正</strong>的闭环：</p>
+<ol>
+<li><strong>Planner（规划器）</strong>：在任务开始时基于全局目标生成一份多步骤、有序的显式执行计划 $P &#x3D; [p_1, p_2, \dots, p_k]$。</li>
+<li><strong>Executor（执行器）</strong>：严格围绕当前队首步骤 $p_1$ 执行（其本身通常是一个轻量化 ReAct 子图），产出的中间事实写入 <code>past_steps</code>。</li>
+<li><strong>Replanner（重规划器）</strong>：根据原始目标、已完成步骤结果及剩余计划，判定任务是<strong>已可输出最终答复</strong>，还是需要<strong>更新剩余计划</strong>以应对执行偏差或新发现的信息。</li>
+</ol>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">flowchart LR</span><br><span class="line">    S([&quot;START&quot;]) --&gt; P[&quot;planner (生成初始计划)&quot;]</span><br><span class="line">    P --&gt; Ex[&quot;executor (执行队首步骤 p1)&quot;]</span><br><span class="line">    Ex --&gt;|&quot;追加 (p1, result) 至 past_steps&quot;| RP[&quot;replanner (评估进度)&quot;]</span><br><span class="line">    RP --&gt;|&quot;仍有剩余/修正计划&quot;| Ex</span><br><span class="line">    RP --&gt;|&quot;已产出最终响应&quot;| E([&quot;END&quot;])</span><br></pre></td></tr></table></figure>
+
+<h3 id="4-2-与-ReAct-的本质区别"><a href="#4-2-与-ReAct-的本质区别" class="headerlink" title="4.2 与 ReAct 的本质区别"></a>4.2 与 ReAct 的本质区别</h3><ul>
+<li><strong>决策视野</strong>：ReAct 是单步贪心决策，容易陷入局部循环；Plan-and-Execute 先构建全局蓝图，显著降低多步任务漏步与偏航风险。</li>
+<li><strong>模型分层与成本优化（Model Tiering）</strong>：这是该模式在工程中最显著的经济优势——仅在低频的 <code>planner</code> &#x2F; <code>replanner</code> 节点使用高推理能力、高单价的大模型，而在高频的 <code>executor</code> 节点使用低延迟、低成本的轻量模型。</li>
+<li><strong>动态鲁棒性</strong>：相较于“一次规划、盲目执行到底”的静态计划（如基础版 Plan-only 流水线），引入 <code>replanner</code> 节点使其能够在某个步骤失败或检索出意外结论时动态改写后续步骤。</li>
+</ul>
+<h3 id="4-3-标准实现示例"><a href="#4-3-标准实现示例" class="headerlink" title="4.3 标准实现示例"></a>4.3 标准实现示例</h3><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br><span class="line">77</span><br><span class="line">78</span><br><span class="line">79</span><br><span class="line">80</span><br><span class="line">81</span><br><span class="line">82</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> operator</span><br><span class="line"><span class="keyword">from</span> typing <span class="keyword">import</span> Annotated, Literal, TypedDict</span><br><span class="line"></span><br><span class="line"><span class="keyword">from</span> langchain_core.messages <span class="keyword">import</span> HumanMessage</span><br><span class="line"><span class="keyword">from</span> langgraph.graph <span class="keyword">import</span> END, START, StateGraph</span><br><span class="line"><span class="keyword">from</span> pydantic <span class="keyword">import</span> BaseModel, Field</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">PlanExecuteState</span>(<span class="title class_ inherited__">TypedDict</span>):</span><br><span class="line">    objective: <span class="built_in">str</span></span><br><span class="line">    plan: <span class="built_in">list</span>[<span class="built_in">str</span>]</span><br><span class="line">    <span class="comment"># 跨重规划累积历史步骤结果 (step_desc, execution_output)</span></span><br><span class="line">    past_steps: Annotated[<span class="built_in">list</span>[<span class="built_in">tuple</span>[<span class="built_in">str</span>, <span class="built_in">str</span>]], operator.<span class="property">add</span>]</span><br><span class="line">    response: <span class="built_in">str</span></span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">Plan</span>(<span class="title class_ inherited__">BaseModel</span>):</span><br><span class="line">    steps: <span class="built_in">list</span>[<span class="built_in">str</span>] = Field(description=<span class="string">&quot;按依赖顺序排列的待执行步骤列表&quot;</span>)</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">FinalResponse</span>(<span class="title class_ inherited__">BaseModel</span>):</span><br><span class="line">    answer: <span class="built_in">str</span> = Field(description=<span class="string">&quot;面向用户的完整最终答复&quot;</span>)</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">ReplanAct</span>(<span class="title class_ inherited__">BaseModel</span>):</span><br><span class="line">    <span class="comment"># 使用包裹模型确保各大模型厂商 structured_output 兼容性一致</span></span><br><span class="line">    action: FinalResponse | Plan = Field(</span><br><span class="line">        description=<span class="string">&quot;任务完成返回 FinalResponse；否则返回更新后的剩余 Plan&quot;</span></span><br><span class="line">    )</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">build_plan_execute_graph</span>(<span class="params">planner_llm, executor_agent, replanner_llm</span>):</span><br><span class="line">    structured_planner = planner_llm.<span class="title function_ invoke__">with_structured_output</span>(Plan)</span><br><span class="line">    structured_replanner = replanner_llm.<span class="title function_ invoke__">with_structured_output</span>(ReplanAct)</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">plan_step</span>(<span class="params">state: PlanExecuteState</span>) -&gt; <span class="built_in">dict</span>:</span><br><span class="line">        prompt = <span class="string">f&quot;为以下目标制定最小且可验证的多步执行计划：\n<span class="subst">&#123;state[<span class="string">&#x27;objective&#x27;</span>]&#125;</span>&quot;</span></span><br><span class="line">        plan: Plan = structured_planner.<span class="title function_ invoke__">invoke</span>([HumanMessage(content=prompt)])</span><br><span class="line">        <span class="keyword">return</span> &#123;<span class="string">&quot;plan&quot;</span>: plan.<span class="property">steps</span>&#125;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">execute_step</span>(<span class="params">state: PlanExecuteState</span>) -&gt; <span class="built_in">dict</span>:</span><br><span class="line">        current_task = state[<span class="string">&quot;plan&quot;</span>][<span class="number">0</span>]</span><br><span class="line">        context = (</span><br><span class="line">            <span class="string">f&quot;总目标：<span class="subst">&#123;state[<span class="string">&#x27;objective&#x27;</span>]&#125;</span>\n&quot;</span></span><br><span class="line">            <span class="string">f&quot;已完成步骤及结果：<span class="subst">&#123;state[<span class="string">&#x27;past_steps&#x27;</span>]&#125;</span>\n&quot;</span></span><br><span class="line">            <span class="string">f&quot;当前唯一需要执行的步骤：<span class="subst">&#123;current_task&#125;</span>&quot;</span></span><br><span class="line">        )</span><br><span class="line">        result = executor_agent.<span class="title function_ invoke__">invoke</span>(&#123;<span class="string">&quot;messages&quot;</span>: [HumanMessage(content=context)]&#125;)</span><br><span class="line">        output = result[<span class="string">&quot;messages&quot;</span>][-<span class="number">1</span>].<span class="property">content</span></span><br><span class="line">        <span class="keyword">return</span> &#123;</span><br><span class="line">            <span class="string">&quot;past_steps&quot;</span>: [(current_task, output)],</span><br><span class="line">            <span class="string">&quot;plan&quot;</span>: state[<span class="string">&quot;plan&quot;</span>][<span class="number">1</span>:],  <span class="comment"># 出队当前已执行步骤</span></span><br><span class="line">        &#125;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">replan_step</span>(<span class="params">state: PlanExecuteState</span>) -&gt; <span class="built_in">dict</span>:</span><br><span class="line">        prompt = (</span><br><span class="line">            <span class="string">f&quot;总目标：<span class="subst">&#123;state[<span class="string">&#x27;objective&#x27;</span>]&#125;</span>\n&quot;</span></span><br><span class="line">            <span class="string">f&quot;已完成步骤及结果：<span class="subst">&#123;state[<span class="string">&#x27;past_steps&#x27;</span>]&#125;</span>\n&quot;</span></span><br><span class="line">            <span class="string">f&quot;当前剩余计划：<span class="subst">&#123;state[<span class="string">&#x27;plan&#x27;</span>]&#125;</span>\n&quot;</span></span><br><span class="line">            <span class="string">&quot;若信息已足以回答总目标，返回 FinalResponse；&quot;</span></span><br><span class="line">            <span class="string">&quot;否则仅返回仍需执行的剩余 Plan（切勿重复已完成步骤）。&quot;</span></span><br><span class="line">        )</span><br><span class="line">        act: ReplanAct = structured_replanner.<span class="title function_ invoke__">invoke</span>([HumanMessage(content=prompt)])</span><br><span class="line">        <span class="keyword">if</span> <span class="built_in">isinstance</span>(act.<span class="property">action</span>, FinalResponse):</span><br><span class="line">            <span class="keyword">return</span> &#123;<span class="string">&quot;response&quot;</span>: act.<span class="property">action</span>.<span class="property">answer</span>&#125;</span><br><span class="line">        <span class="keyword">return</span> &#123;<span class="string">&quot;plan&quot;</span>: act.<span class="property">action</span>.<span class="property">steps</span>&#125;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">route_after_replan</span>(<span class="params">state: PlanExecuteState</span>) -&gt; <span class="type">Literal</span>[<span class="string">&quot;executor&quot;</span>, <span class="string">&quot;__end__&quot;</span>]:</span><br><span class="line">        <span class="keyword">if</span> state.<span class="title function_ invoke__">get</span>(<span class="string">&quot;response&quot;</span>) <span class="keyword">or</span> <span class="keyword">not</span> state[<span class="string">&quot;plan&quot;</span>]:</span><br><span class="line">            <span class="keyword">return</span> END</span><br><span class="line">        <span class="keyword">return</span> <span class="string">&quot;executor&quot;</span></span><br><span class="line"></span><br><span class="line">    builder = StateGraph(PlanExecuteState)</span><br><span class="line">    builder.<span class="title function_ invoke__">add_node</span>(<span class="string">&quot;planner&quot;</span>, plan_step)</span><br><span class="line">    builder.<span class="title function_ invoke__">add_node</span>(<span class="string">&quot;executor&quot;</span>, execute_step)</span><br><span class="line">    builder.<span class="title function_ invoke__">add_node</span>(<span class="string">&quot;replanner&quot;</span>, replan_step)</span><br><span class="line"></span><br><span class="line">    builder.<span class="title function_ invoke__">add_edge</span>(START, <span class="string">&quot;planner&quot;</span>)</span><br><span class="line">    builder.<span class="title function_ invoke__">add_edge</span>(<span class="string">&quot;planner&quot;</span>, <span class="string">&quot;executor&quot;</span>)</span><br><span class="line">    builder.<span class="title function_ invoke__">add_edge</span>(<span class="string">&quot;executor&quot;</span>, <span class="string">&quot;replanner&quot;</span>)</span><br><span class="line">    builder.<span class="title function_ invoke__">add_conditional_edges</span>(<span class="string">&quot;replanner&quot;</span>, route_after_replan, [<span class="string">&quot;executor&quot;</span>, END])</span><br><span class="line">    <span class="keyword">return</span> builder.<span class="title function_ invoke__">compile</span>()</span><br></pre></td></tr></table></figure>
+
+<h3 id="4-4-常见失败模式与变体"><a href="#4-4-常见失败模式与变体" class="headerlink" title="4.4 常见失败模式与变体"></a>4.4 常见失败模式与变体</h3><ul>
+<li><strong>过重规划（Over-planning）</strong>：对于简单问题强行经过 <code>planner -&gt; executor -&gt; replanner</code> 会造成数倍多余延迟。实践中常在入口前置轻量路由器，简单请求直连单步&#x2F;ReAct，复杂任务才进入 Plan-and-Execute。</li>
+<li><strong>陈旧计划与重复执行</strong>：<code>replanner</code> 若提示词约束不严，常把已完成步骤重新放回新 <code>plan</code>。除了在 Prompt 中强调外，还应在状态中维护明确的结果标识与硬性步数预算。</li>
+<li><strong>进阶变体 — ReWOO（Reasoning WithOut Observation）</strong>：当子步骤依赖关系在规划期即可确定时，规划器一次性生成带占位符变量的 DAG（如 <code>#E1 = Search[...]</code>, <code>#E2 = Calc[#E1]</code>），无需每步回调 LLM 重规划，仅在全部工具并发执行完毕后由 Solver 节点汇总，大幅降低 LLM 调用次数。</li>
+</ul>
+<hr>
+<h2 id="五、其他常用编排模式"><a href="#五、其他常用编排模式" class="headerlink" title="五、其他常用编排模式"></a>五、其他常用编排模式</h2><p>除上述三大核心模式外，LangGraph 在实际工程中还高频使用以下五类编排拓扑：</p>
+<h3 id="5-1-Reflection-Evaluator-Optimizer（反思与评估-优化闭环）"><a href="#5-1-Reflection-Evaluator-Optimizer（反思与评估-优化闭环）" class="headerlink" title="5.1 Reflection &#x2F; Evaluator-Optimizer（反思与评估-优化闭环）"></a>5.1 Reflection &#x2F; Evaluator-Optimizer（反思与评估-优化闭环）</h3><p>由 <strong>Generator（生成者）</strong> 与 <strong>Evaluator&#x2F;Critic（评估者）</strong> 组成双节点迭代环路：评估者依据明确的 Rubric（或确定性单元测试&#x2F;编译器&#x2F;静态检查工具）给出打分与修改意见，未达阈值则回流生成者重写，直至通过或达到最大修订轮数。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+    S([&quot;START&quot;]) --&gt; G[&quot;generator (生成&#x2F;修订草稿)&quot;]
+    G --&gt; Ev[&quot;evaluator (规则校验 &#x2F; Critic 打分)&quot;]
+    Ev --&gt;|&quot;未通过且轮次 &lt; N (附反馈)&quot;| G
+    Ev --&gt;|&quot;通过或达轮次上限&quot;| E([&quot;END&quot;])
+  </pre></div>
+
+<div class="note info flat"><p>工程要点：纯 LLM 自我反思（让同一模型泛泛地“检查并改进”）容易产生无依据的自我推翻或无效改写。Reflection 模式只有在具备<strong>外部客观信号</strong>（如代码执行报错、SQL 语法校验、JSON Schema 断言、检索引用核验）或<strong>独立评估标准</strong>时，才会稳定带来正向收益。</p>
+</div>
+
+<h3 id="5-2-Handoffs-Network（去中心化交接模式）"><a href="#5-2-Handoffs-Network（去中心化交接模式）" class="headerlink" title="5.2 Handoffs &#x2F; Network（去中心化交接模式）"></a>5.2 Handoffs &#x2F; Network（去中心化交接模式）</h3><p>与 Supervisor 的中心化调度不同，<strong>Handoffs</strong> 模式允许每个专精 Agent 直接通过 <code>Command(goto=&quot;other_agent&quot;)</code> 将会话控制权<strong>点对点移交</strong>给最合适的同伴（例如客服场景中“导购 Agent → 售后退款 Agent → 人工坐席”），省去了每一步回传主管节点的额外 RTT 与 Token 开销。缺点是拓扑边数随节点增加呈 $O(N^2)$ 增长，缺乏全局监控者，仅适合角色数量少且转移关系直观的场景。</p>
+<h3 id="5-3-Orchestrator-Workers-Map-Reduce（Send-动态扇出）"><a href="#5-3-Orchestrator-Workers-Map-Reduce（Send-动态扇出）" class="headerlink" title="5.3 Orchestrator-Workers &#x2F; Map-Reduce（Send 动态扇出）"></a>5.3 Orchestrator-Workers &#x2F; Map-Reduce（<code>Send</code> 动态扇出）</h3><p>当任务可被拆解为数量<strong>仅在运行时才能确定</strong>、且彼此独立的子任务（如并行调研 N 个主题、分章撰写报告、批量审查变更文件）时，利用 LangGraph 的 <strong><code>Send</code> 原语</strong>实现动态并发 Map-Reduce：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> operator</span><br><span class="line"><span class="keyword">from</span> typing <span class="keyword">import</span> Annotated, TypedDict</span><br><span class="line"></span><br><span class="line"><span class="keyword">from</span> langgraph.graph <span class="keyword">import</span> END, START, StateGraph</span><br><span class="line"><span class="keyword">from</span> langgraph.types <span class="keyword">import</span> Send</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">ReportState</span>(<span class="title class_ inherited__">TypedDict</span>):</span><br><span class="line">    topic: <span class="built_in">str</span></span><br><span class="line">    sections: <span class="built_in">list</span>[<span class="built_in">str</span>]</span><br><span class="line">    <span class="comment"># 关键：并发写入必须绑定可交换/追加的 Reducer（如 operator.add）</span></span><br><span class="line">    drafts: Annotated[<span class="built_in">list</span>[<span class="built_in">str</span>], operator.<span class="property">add</span>]</span><br><span class="line">    final_report: <span class="built_in">str</span></span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">SectionTask</span>(<span class="title class_ inherited__">TypedDict</span>):</span><br><span class="line">    section: <span class="built_in">str</span></span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">orchestrator</span>(<span class="params">state: ReportState</span>) -&gt; <span class="built_in">dict</span>:</span><br><span class="line">    <span class="comment"># 假设由 LLM 动态规划出任意数量的章节标题</span></span><br><span class="line">    <span class="keyword">return</span> &#123;<span class="string">&quot;sections&quot;</span>: [<span class="string">&quot;背景&quot;</span>, <span class="string">&quot;架构设计&quot;</span>, <span class="string">&quot;风险评估&quot;</span>]&#125;</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">fan_out_sections</span>(<span class="params">state: ReportState</span>) -&gt; <span class="built_in">list</span>[Send]:</span><br><span class="line">    <span class="keyword">return</span> [Send(<span class="string">&quot;write_section&quot;</span>, &#123;<span class="string">&quot;section&quot;</span>: s&#125;) <span class="keyword">for</span> s <span class="keyword">in</span> state[<span class="string">&quot;sections&quot;</span>]]</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">write_section</span>(<span class="params">task: SectionTask</span>) -&gt; <span class="built_in">dict</span>:</span><br><span class="line">    <span class="keyword">return</span> &#123;<span class="string">&quot;drafts&quot;</span>: [<span class="string">f&quot;## <span class="subst">&#123;task[<span class="string">&#x27;section&#x27;</span>]&#125;</span>\n(章节内容...)&quot;</span>]&#125;</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">synthesize</span>(<span class="params">state: ReportState</span>) -&gt; <span class="built_in">dict</span>:</span><br><span class="line">    <span class="keyword">return</span> &#123;<span class="string">&quot;final_report&quot;</span>: <span class="string">&quot;\n\n&quot;</span>.<span class="title function_ invoke__">join</span>(state[<span class="string">&quot;drafts&quot;</span>])&#125;</span><br><span class="line"></span><br><span class="line"></span><br><span class="line">builder = StateGraph(ReportState)</span><br><span class="line">builder.<span class="title function_ invoke__">add_node</span>(<span class="string">&quot;orchestrator&quot;</span>, orchestrator)</span><br><span class="line">builder.<span class="title function_ invoke__">add_node</span>(<span class="string">&quot;write_section&quot;</span>, write_section)</span><br><span class="line">builder.<span class="title function_ invoke__">add_node</span>(<span class="string">&quot;synthesize&quot;</span>, synthesize)</span><br><span class="line"></span><br><span class="line">builder.<span class="title function_ invoke__">add_edge</span>(START, <span class="string">&quot;orchestrator&quot;</span>)</span><br><span class="line">builder.<span class="title function_ invoke__">add_conditional_edges</span>(<span class="string">&quot;orchestrator&quot;</span>, fan_out_sections, [<span class="string">&quot;write_section&quot;</span>])</span><br><span class="line">builder.<span class="title function_ invoke__">add_edge</span>(<span class="string">&quot;write_section&quot;</span>, <span class="string">&quot;synthesize&quot;</span>)</span><br><span class="line">builder.<span class="title function_ invoke__">add_edge</span>(<span class="string">&quot;synthesize&quot;</span>, END)</span><br><span class="line">graph = builder.<span class="title function_ invoke__">compile</span>()</span><br></pre></td></tr></table></figure>
+
+<h3 id="5-4-Hierarchical-Teams（层级化多智能体）"><a href="#5-4-Hierarchical-Teams（层级化多智能体）" class="headerlink" title="5.4 Hierarchical Teams（层级化多智能体）"></a>5.4 Hierarchical Teams（层级化多智能体）</h3><p>当单个 Supervisor 管辖的 Worker 数量过多导致路由准确率下降时，可将若干相关 Worker 及其专属局部 Supervisor <strong>封装为子图（Subgraph）</strong>，再由顶层 Supervisor 统一调度各团队子图。该模式利用了 LangGraph 中“编译后的图本身即是一个 Node”的可组合特性，天然实现<strong>作用域隔离与层级抽象</strong>。</p>
+<h3 id="5-5-Routing-与-Prompt-Chaining（路由与确定性提示链）"><a href="#5-5-Routing-与-Prompt-Chaining（路由与确定性提示链）" class="headerlink" title="5.5 Routing 与 Prompt Chaining（路由与确定性提示链）"></a>5.5 Routing 与 Prompt Chaining（路由与确定性提示链）</h3><ul>
+<li><strong>Prompt Chaining</strong>：纯 DAG 流水线（<code>A -&gt; B -&gt; C</code>），中间可插入确定性校验门（Gate），适合步骤固定、低延迟、高可控的文档提取、翻译校对与 ETL 任务。</li>
+<li><strong>Routing</strong>：入口分类节点（LLM 或轻量分类器&#x2F;规则）将请求分流至若干彼此独立的处理分支，每分支仅处理单一意图（如 SQL 查询 vs RAG 问答 vs 直接闲聊），避免将所有系统指令塞入同一条巨型 Prompt。</li>
+</ul>
+<hr>
+<h2 id="六、模式对比与架构选型指南"><a href="#六、模式对比与架构选型指南" class="headerlink" title="六、模式对比与架构选型指南"></a>六、模式对比与架构选型指南</h2><h3 id="6-1-多维特征对比"><a href="#6-1-多维特征对比" class="headerlink" title="6.1 多维特征对比"></a>6.1 多维特征对比</h3><table>
+<thead>
+<tr>
+<th align="left">编排模式</th>
+<th align="center">确定性</th>
+<th align="center">自主规划能力</th>
+<th align="center">并发潜力</th>
+<th align="center">延迟 &#x2F; Token 开销</th>
+<th align="left">典型适用场景</th>
+<th align="left">核心风险</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>Chaining &#x2F; Routing</strong></td>
+<td align="center">高</td>
+<td align="center">无</td>
+<td align="center">低</td>
+<td align="center">极低</td>
+<td align="left">固定流程 ETL、客服意图分流</td>
+<td align="left">难以处理计划外异常</td>
+</tr>
+<tr>
+<td align="left"><strong>闭环 ReAct</strong></td>
+<td align="center">中低</td>
+<td align="center">局部（单步）</td>
+<td align="center">单轮并行工具</td>
+<td align="center">中</td>
+<td align="left">通用问答、轻量排障、少量工具调用</td>
+<td align="left">上下文膨胀、局部死循环</td>
+</tr>
+<tr>
+<td align="left"><strong>Reflection</strong></td>
+<td align="center">中</td>
+<td align="center">局部（质检）</td>
+<td align="center">低</td>
+<td align="center">中高（随轮次线性增长）</td>
+<td align="left">代码生成+单测、报告审校、合规审查</td>
+<td align="left">无客观信号时产生无效改写</td>
+</tr>
+<tr>
+<td align="left"><strong>Map-Reduce (<code>Send</code>)</strong></td>
+<td align="center">高</td>
+<td align="center">仅拆解阶段</td>
+<td align="center">极高（动态并行）</td>
+<td align="center">吞吐优、总量按任务数线性</td>
+<td align="left">深度研究报告、批量文档分析</td>
+<td align="left">Reducer 冲突、单分支失败拖累</td>
+</tr>
+<tr>
+<td align="left"><strong>Plan-and-Execute</strong></td>
+<td align="center">中</td>
+<td align="center">强（全局）</td>
+<td align="center">可结合 <code>Send</code></td>
+<td align="center">中高（支持大小模型分层）</td>
+<td align="left">长程复杂分析、多阶段调研与工程任务</td>
+<td align="left">计划陈旧、简单问题过度规划</td>
+</tr>
+<tr>
+<td align="left"><strong>Supervisor</strong></td>
+<td align="center">中</td>
+<td align="center">中强</td>
+<td align="center">较弱（中心串行）</td>
+<td align="center">高（主管反复中转）</td>
+<td align="left">跨领域异构工具协同（搜索+代码+文档）</td>
+<td align="left">主管瓶颈、乒乓委派死循环</td>
+</tr>
+<tr>
+<td align="left"><strong>Handoffs</strong></td>
+<td align="center">低中</td>
+<td align="center">中</td>
+<td align="center">弱</td>
+<td align="center">中（无主管中转）</td>
+<td align="left">角色鲜明的连续对话（销售→售后）</td>
+<td align="left">转移网复杂、难以全局追踪</td>
+</tr>
+</tbody></table>
+<h3 id="6-2-选型决策路径"><a href="#6-2-选型决策路径" class="headerlink" title="6.2 选型决策路径"></a>6.2 选型决策路径</h3><div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TD
+    Q1{&quot;任务步骤能否在运行前确定?&quot;}
+    Q1 -- &quot;是&quot; --&gt; A1[&quot;Prompt Chaining &#x2F; Routing&lt;br&#x2F;&gt;(若含动态数量子任务则用 Send Map-Reduce)&quot;]
+    Q1 -- &quot;否&quot; --&gt; Q2{&quot;是否有明确的质量校验或单测反馈?&quot;}
+    Q2 -- &quot;是 (需反复打磨产出)&quot; --&gt; A2[&quot;Reflection &#x2F; Evaluator-Optimizer&quot;]
+    Q2 -- &quot;否&quot; --&gt; Q3{&quot;单个智能体工具数量是否可控 (≤12)?&quot;}
+    Q3 -- &quot;是&quot; --&gt; Q4{&quot;是否属于长程多阶段任务?&quot;}
+    Q4 -- &quot;否&quot; --&gt; A3[&quot;闭环 ReAct&quot;]
+    Q4 -- &quot;是&quot; --&gt; A4[&quot;Plan-and-Execute&lt;br&#x2F;&gt;(Planner 用强模型 + Executor 用轻模型)&quot;]
+    Q3 -- &quot;否 (多领域异构工具)&quot; --&gt; Q5{&quot;需要全局集中审计与汇总吗?&quot;}
+    Q5 -- &quot;是&quot; --&gt; A5[&quot;Supervisor (节点过多时升级为 Hierarchical)&quot;]
+    Q5 -- &quot;否 (角色间线性切换)&quot; --&gt; A6[&quot;Handoffs (去中心化交接)&quot;]
+  </pre></div>
+
+<hr>
+<h2 id="七、生产级可靠性与工程约束"><a href="#七、生产级可靠性与工程约束" class="headerlink" title="七、生产级可靠性与工程约束"></a>七、生产级可靠性与工程约束</h2><p>无论选择哪种编排模式，将其投入生产环境前都必须补齐以下工程防线：</p>
+<ol>
+<li><strong>硬性预算与熔断边界</strong>：同时配置框架级 <code>recursion_limit</code> 与业务级计数器（<code>max_steps</code>、<code>max_delegations</code>、<code>max_revisions</code>），并在超限时走<strong>优雅降级分支</strong>（输出已完成部分与未完成原因）而非直接抛出 500 错误。</li>
+<li><strong>持久化检查点与人工确认（HITL）</strong>：对于含副作用的写操作节点（发送邮件、执行付款、修改数据库），通过编译时挂载 <code>Checkpointer</code>（如 PostgresSaver）并在节点内部调用 <code>interrupt(...)</code> 暂停挂起，待人工审批通过后再以 <code>Command(resume=...)</code> 无损恢复执行。同时确保副作用工具本身具备<strong>幂等性（Idempotency）</strong>，防止节点重试导致重复提交。</li>
+<li><strong>状态体积治理</strong>：在 <code>ReAct</code> 与 <code>Supervisor</code> 的长会话中定期触发上下文裁剪、滑动窗口或摘要压缩节点；体积较大的中间产物（PDF 原文、大表 CSV、执行日志）应仅在状态中保存对象存储引用（URI&#x2F;Handle），按需读取。</li>
+<li><strong>轨迹级评估（Trajectory Evaluation）</strong>：传统单轮文本打分无法评估编排质量。应对 Agent 图开展<strong>轨迹评估</strong>——分别验证路由准确率（是否派给正确 Worker）、工具调用序列合理性、平均超步数及终止条件达成率，并在版本变更时进行回归比对。</li>
+<li><strong>可观测性（Tracing）</strong>：为每个节点与子图赋予清晰的语义名称，结合链路追踪（如 LangSmith &#x2F; OpenTelemetry）监控各节点耗时分位值、Token 消耗占比与重试&#x2F;报错热力图，精准识别编排瓶颈。</li>
+</ol>
+<hr>
+<h2 id="八、总结"><a href="#八、总结" class="headerlink" title="八、总结"></a>八、总结</h2><p>LangGraph 通过 <code>StateGraph</code>、Reducer、<code>Command</code> 与 <code>Send</code> 将复杂的 Agent 协作统一建模为可控的有状态循环图。<strong>闭环 ReAct</strong> 以极简结构解决局部自适应工具调用，<strong>Supervisor</strong> 通过中心化路由实现跨领域工具解耦与职责隔离，<strong>Plan-and-Execute</strong> 则以“全局规划 + 分层模型执行 + 动态重规划”攻克长程多阶段任务；辅以 Reflection、Handoffs、Map-Reduce 与层级化团队，工程团队可以按<strong>确定性要求、任务视野、工具规模与延迟预算</strong>自底向上渐进演化，而非盲目堆叠复杂的多智能体架构。</p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg">TeaTang</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg/52f0d40a45d8/">https://blog.tbf1211.xx.kg/52f0d40a45d8/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://blog.tbf1211.xx.kg" target="_blank">1024 维度</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/2025/">2025</a><a class="post-meta__tags" href="/tags/AI/">AI</a><a class="post-meta__tags" href="/tags/LLM/">LLM</a><a class="post-meta__tags" href="/tags/LangChain/">LangChain</a></div><div class="post-share"><div class="social-share" data-image="/img/cover/default_cover-30.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/fd3e75fdc50c/" title="Golang Plugin 机制详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-26.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">Golang Plugin 机制详解</div></div><div class="info-2"><div class="info-item-1"> Golang Plugin 机制 是 Go 语言从 1.8 版本开始引入的一项实验性功能，它允许 Go 程序在运行时加载和调用以 Go 编写的共享库 (.so 文件)。这提供了一种实现动态加载 (Dynamic Loading) 和运行时扩展 (Runtime Extension) 的方式，使得主程序不必在编译时就知道所有需要执行的逻辑，从而增强了应用程序的灵活性和模块化。  重要提示：Golang 的 plugin 包目前仅支持 Linux 和 macOS 平台，且动态链接的 Go 插件必须与主程序在相同的 Go 版本下编译，并且共享库的源代码必须保持与主程序链接时使用的 Go 标准库版本一致。这些限制使得 plugin 包在跨平台和版本兼容性方面具有一定的局限性。   一、为什么需要 Go Plugin 机制？在一些复杂的应用场景中，我们可能希望应用程序具备以下能力：  运行时扩展：应用运行时根据需要加载新功能，而无需停止、修改代码和重新编译整个主程序。例如，Web 服务器的路由处理、中间件的动态加载、数据库驱动的运行时注册等。 模块化和解耦：将应用程序的核心逻辑与特定功能...</div></div></div></a><a class="pagination-related" href="/580fc3fffe90/" title="Python 内存泄漏深度解析"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-27.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">Python 内存泄漏深度解析</div></div><div class="info-2"><div class="info-item-1"> 内存泄漏 (Memory Leak) 在 Python 中通常指的是，程序中存在不再使用的对象，但由于某些原因，垃圾回收器 (Garbage Collector, GC) 无法识别它们是“无用”的，从而无法将其从内存中释放。这导致程序占用的内存随着时间推移不断增加，最终可能耗尽系统资源，引发程序崩溃或性能严重下降。与 C&#x2F;C++ 等需要手动管理内存的语言不同，Python 拥有自动内存管理机制，但由于其设计特性，仍然可能出现各种形式的内存泄漏。  核心思想：Python 内存泄漏的根本原因是，尽管对象在逻辑上不再需要，但垃圾回收器因为其仍然被“可达”而无法回收。这通常发生在对象之间形成了无法被引用计数处理的循环引用，或者长期存活的对象意外地持有了对短期对象的引用。   一、Python 的内存管理基础理解 Python 中的内存泄漏，首先需要了解其内存管理机制。Python 主要通过两种机制来管理内存： 1.1 引用计数 (Reference Counting)这是 Python 最主要的内存回收机制。每个 Python 对象都有一个引用计数器，记录着有多少个变量或对...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/c1c3c8b5b003/" title="LangChain Model I&#x2F;O 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-06.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-10-13</div><div class="info-item-2">LangChain Model I&#x2F;O 详解</div></div><div class="info-2"><div class="info-item-1"> LangChain Model I&#x2F;O 是 LangChain 框架的核心组成部分之一，它提供了一套标准化的接口和工具，用于与各种大型语言模型 (LLMs) 和聊天模型 (Chat Models) 进行交互，并对其输入和输出进行有效的管理和结构化。这是构建任何基于 LLM 的应用程序的基础。  核心思想：将与 LLM 的“对话”分解为可管理、可组合的组件：输入 (Prompt Templates)、模型调用 (LLM&#x2F;Chat Models) 和输出处理 (Output Parsers)。   一、为什么 Model I&#x2F;O 至关重要？在没有 LangChain Model I&#x2F;O 的情况下，直接与 LLM 交互通常意味着：  手动拼接 Prompt: 需要手动构建复杂的字符串，其中包含指令、上下文、示例和用户输入。这既繁琐又容易出错。 硬编码模型调用: 每次更换模型或供应商时，都需要修改底层代码。 非结构化的输出: LLM 的原始输出通常是自由文本，需要编写复杂的字符串解析逻辑来提取所需信息。 缺乏可复用性: 不同应用场景下的 Prom...</div></div></div></a><a class="pagination-related" href="/fdb8a5195f3e/" title="知识图谱 (Knowledge Graph) 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-03.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-11-09</div><div class="info-item-2">知识图谱 (Knowledge Graph) 详解</div></div><div class="info-2"><div class="info-item-1"> 知识图谱 (Knowledge Graph, KG) 是一种结构化的知识表示形式，它以图 (Graph) 的形式来描述客观世界中存在的各种实体 (Entities)、概念 (Concepts) 及其之间的关系 (Relations)。通过将离散、异构的信息链接起来，知识图谱构建了一个庞大且相互关联的“知识网络”，使得机器能够像人类一样理解、组织和利用知识，从而支持复杂的推理和智能应用。  核心思想：将现实世界的知识抽象为“实体-关系-实体”或“实体-属性-属性值”的三元组结构，并通过图的形式直观地表示和存储这些知识，从而实现知识的机器可读、可理解和可推理。 它旨在解决传统关系型数据库在表示复杂、动态、多源异构数据时存在的语义鸿沟问题。   一、知识图谱的基本构成知识图谱的核心是其图结构中的基本元素：  实体 (Entities)  定义：指现实世界中具有明确指代和区分度的“事物”或“概念”，可以是具象的（如“苹果公司”、“埃菲尔铁塔”、“约翰·F·肯尼迪”）或抽象的（如“人工智能”、“经济学”、“创新”）。 表示：在知识图谱中，每个实体通常有一个唯一的标识符 (URI&#x2F...</div></div></div></a><a class="pagination-related" href="/3201b8057954/" title="LangChain 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-25.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-10-12</div><div class="info-item-2">LangChain 详解</div></div><div class="info-2"><div class="info-item-1"> LangChain 是一个用于开发由大型语言模型 (LLMs) 驱动的应用程序的框架。它提供了一套模块化、灵活的工具和抽象，使得开发者能够将 LLMs 与外部数据源、计算逻辑以及其他工具进行结合，从而构建出更复杂、更强大的应用程序。LangChain 的核心思想是链式化 (Chaining) 不同的组件，以实现复杂的逻辑。  核心思想：将大型语言模型 (LLMs) 的能力与其他数据源和计算逻辑解耦、模块化，并通过链 (Chains)、代理 (Agents) 等机制进行编排，以创建高度智能且可扩展的应用程序。 Python 作为 AI 和数据科学领域的主流语言，提供了功能全面且易于使用的 LangChain 库实现。   一、LangChain 核心概念与组件LangChain 的设计是围绕一系列可组合的抽象组件构建的，这些组件可以独立使用，也可以通过“链”的方式连接起来，形成复杂的工作流。以下是 LangChain 的主要核心组件：  Models (模型)：与各种大型语言模型 (LLMs) 进行交互的接口。 LLMs (Large Language Models)：用于文本生...</div></div></div></a><a class="pagination-related" href="/bd99c4abdb02/" title="LangSmith 详解：LLM 应用可观测性、评估工程与全生命周期治理"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-15.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-11-19</div><div class="info-item-2">LangSmith 详解：LLM 应用可观测性、评估工程与全生命周期治理</div></div><div class="info-2"><div class="info-item-1"> LangSmith 是由 LangChain 团队构建的 LLM 应用可观测性（Observability）、自动化评估（Evaluation）与 Prompt 全生命周期治理平台。它并非绑定于 LangChain 框架的附属插件，而是以 Run Tree 分布式追踪模型为核心，将线上链路采集、错误分诊、黄金数据集沉淀、离线回归评估与 Prompt 版本管理串联为可闭环的 LLMOps 工程基础设施。  核心定位：传统 APM（如 Prometheus、Jaeger）擅长度量**“服务是否存活、接口是否超时”，却无法回答“模型为何产生幻觉、RAG 召回是否漏掉了关键切片、修改一段 System Prompt 后究竟变好了还是变差了”**。LangSmith 补齐的正是 非确定性自然语言系统的语义级调试与定量回归能力。    一、关键概念定义 Project（项目）：Trace 的逻辑隔离空间，通常按应用环境（如 rag-service-dev &#x2F; rag-service-prod）或业务模块划分，用于独立聚合延迟、Token 成本、错误率与评估规则。 Run（运行单元...</div></div></div></a><a class="pagination-related" href="/bfcc84247c6a/" title="智能体 (Agent) 详解：深入 LangChain 开发实践"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-28.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-12-11</div><div class="info-item-2">智能体 (Agent) 详解：深入 LangChain 开发实践</div></div><div class="info-2"><div class="info-item-1"> 智能体 (Agent) 是人工智能领域中的一个核心概念，特指能够感知环境、进行决策并采取行动以实现特定目标或利益的实体。在当前的技术浪潮中，特别是随着大语言模型 (LLM) 的突破，智能体这一概念被赋予了新的活力和强大的实现路径。基于 LLM 的智能体能够理解复杂的指令、规划任务、执行外部工具并进行自我反思，从而展现出接近自主解决问题的能力。  核心思想：智能体是一个自主运行的系统，它通过感知 (Perception)、思考 (Thought&#x2F;Planning)、行动 (Action) 和反馈 (Feedback&#x2F;Memory) 的闭环循环，在动态环境中追求并实现预设目标。Python 中的 LangChain 库提供了一套强大的工具和框架，用于快速构建和部署基于 LLM 的智能体，使其能够与各种外部资源和工具交互。   一、智能体的基本概念1.1 什么是智能体？在广义的人工智能领域，智能体是一个能够自主地运作以影响其所处环境的实体。其核心能力体现在以下循环：  感知 (Perception)：接收来自环境的信息（传感器输入，如文本、图像、数据）。 思考&#...</div></div></div></a><a class="pagination-related" href="/51de73c05326/" title="LangGraph 库核心组件与调用方法详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-28.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-11-15</div><div class="info-item-2">LangGraph 库核心组件与调用方法详解</div></div><div class="info-2"><div class="info-item-1"> LangGraph 是一个基于有状态图计算模型（Stateful Graph Computation）的 LLM 应用编排框架，用于构建支持循环执行（Cycles）、持久化状态（Persistence）、细粒度控制流以及**多智能体协作（Multi-Agent）**的复杂工作流。其底层执行引擎借鉴了 Google Pregel 的 BSP（Bulk Synchronous Parallel，整体同步并行） 模型，允许开发者在“确定性工程流程”与“模型自主决策”之间实现精确权衡。  核心思想：将智能体（Agent）建模为可持久化、可中断、可回溯的图状态机——节点负责执行计算并产出状态增量，边负责决定控制流向，状态通过归约函数在超步（Superstep）边界上原子更新。   一、为什么需要 LangGraph？在早期的 LLM 应用开发中，主流编排范式是**有向无环图（DAG）**或线性链（Chain，如 LCEL）。这类范式适用于“输入 $\rightarrow$ 检索 $\rightarrow$ 提示词组装 $\rightarrow$ 模型生成”等单向流水线任务，但在构建生产级...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">TeaTang</div><div class="author-info-description"></div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">746</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">274</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/teatang"><i class="fab fa-github"></i><span>GitHub主页</span></a><div class="card-info-social-icons"><a class="social-icon" href="mailto:tea.tang1211@gmail.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">网站更多功能即将上线，敬请期待！</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81LangGraph-%E7%BC%96%E6%8E%92%E7%9A%84%E5%BD%A2%E5%BC%8F%E5%8C%96%E6%89%A7%E8%A1%8C%E6%A8%A1%E5%9E%8B"><span class="toc-text">一、LangGraph 编排的形式化执行模型</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-1-%E6%A0%B8%E5%BF%83%E6%A6%82%E5%BF%B5%E5%AE%9A%E4%B9%89"><span class="toc-text">1.1 核心概念定义</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-2-%E8%B6%85%E6%AD%A5%EF%BC%88Superstep%EF%BC%89%E7%8A%B6%E6%80%81%E8%BD%AC%E7%A7%BB%E6%A8%A1%E5%9E%8B"><span class="toc-text">1.2 超步（Superstep）状态转移模型</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E9%97%AD%E7%8E%AF-ReAct-%E6%A8%A1%E5%BC%8F%EF%BC%88Reasoning-Acting-Loop%EF%BC%89"><span class="toc-text">二、闭环 ReAct 模式（Reasoning + Acting Loop）</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E5%AE%9A%E4%B9%89%E4%B8%8E%E8%BF%90%E8%A1%8C%E6%9C%BA%E5%88%B6"><span class="toc-text">2.1 定义与运行机制</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-%E6%A0%87%E5%87%86-StateGraph-%E5%AE%9E%E7%8E%B0"><span class="toc-text">2.2 标准 StateGraph 实现</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-3-%E9%80%82%E7%94%A8%E8%BE%B9%E7%95%8C%E4%B8%8E%E5%9B%BA%E6%9C%89%E5%B1%80%E9%99%90"><span class="toc-text">2.3 适用边界与固有局限</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81Supervisor-%E6%A8%A1%E5%BC%8F%EF%BC%88%E4%B8%AD%E5%BF%83%E5%8C%96%E4%B8%BB%E7%AE%A1%E5%A4%9A%E6%99%BA%E8%83%BD%E4%BD%93%EF%BC%89"><span class="toc-text">三、Supervisor 模式（中心化主管多智能体）</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-%E5%AE%9A%E4%B9%89%E4%B8%8E%E6%8B%93%E6%89%91%E7%BB%93%E6%9E%84"><span class="toc-text">3.1 定义与拓扑结构</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-%E5%85%B3%E9%94%AE%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1%E5%86%B3%E7%AD%96"><span class="toc-text">3.2 关键架构设计决策</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-3-%E5%9F%BA%E4%BA%8E-Command-%E7%9A%84%E7%8E%B0%E4%BB%A3%E5%AE%9E%E7%8E%B0"><span class="toc-text">3.3 基于 Command 的现代实现</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-4-%E4%BC%98%E7%BC%BA%E7%82%B9%E5%88%86%E6%9E%90"><span class="toc-text">3.4 优缺点分析</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81Plan-and-Execute-%E6%A8%A1%E5%BC%8F%EF%BC%88%E8%A7%84%E5%88%92-%E6%89%A7%E8%A1%8C-%E9%87%8D%E8%A7%84%E5%88%92%EF%BC%89"><span class="toc-text">四、Plan-and-Execute 模式（规划-执行-重规划）</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-%E5%AE%9A%E4%B9%89%E4%B8%8E%E6%A0%B8%E5%BF%83%E5%8A%A8%E6%9C%BA"><span class="toc-text">4.1 定义与核心动机</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-%E4%B8%8E-ReAct-%E7%9A%84%E6%9C%AC%E8%B4%A8%E5%8C%BA%E5%88%AB"><span class="toc-text">4.2 与 ReAct 的本质区别</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-3-%E6%A0%87%E5%87%86%E5%AE%9E%E7%8E%B0%E7%A4%BA%E4%BE%8B"><span class="toc-text">4.3 标准实现示例</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-4-%E5%B8%B8%E8%A7%81%E5%A4%B1%E8%B4%A5%E6%A8%A1%E5%BC%8F%E4%B8%8E%E5%8F%98%E4%BD%93"><span class="toc-text">4.4 常见失败模式与变体</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E5%85%B6%E4%BB%96%E5%B8%B8%E7%94%A8%E7%BC%96%E6%8E%92%E6%A8%A1%E5%BC%8F"><span class="toc-text">五、其他常用编排模式</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-Reflection-Evaluator-Optimizer%EF%BC%88%E5%8F%8D%E6%80%9D%E4%B8%8E%E8%AF%84%E4%BC%B0-%E4%BC%98%E5%8C%96%E9%97%AD%E7%8E%AF%EF%BC%89"><span class="toc-text">5.1 Reflection &#x2F; Evaluator-Optimizer（反思与评估-优化闭环）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-Handoffs-Network%EF%BC%88%E5%8E%BB%E4%B8%AD%E5%BF%83%E5%8C%96%E4%BA%A4%E6%8E%A5%E6%A8%A1%E5%BC%8F%EF%BC%89"><span class="toc-text">5.2 Handoffs &#x2F; Network（去中心化交接模式）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-Orchestrator-Workers-Map-Reduce%EF%BC%88Send-%E5%8A%A8%E6%80%81%E6%89%87%E5%87%BA%EF%BC%89"><span class="toc-text">5.3 Orchestrator-Workers &#x2F; Map-Reduce（Send 动态扇出）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-4-Hierarchical-Teams%EF%BC%88%E5%B1%82%E7%BA%A7%E5%8C%96%E5%A4%9A%E6%99%BA%E8%83%BD%E4%BD%93%EF%BC%89"><span class="toc-text">5.4 Hierarchical Teams（层级化多智能体）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-5-Routing-%E4%B8%8E-Prompt-Chaining%EF%BC%88%E8%B7%AF%E7%94%B1%E4%B8%8E%E7%A1%AE%E5%AE%9A%E6%80%A7%E6%8F%90%E7%A4%BA%E9%93%BE%EF%BC%89"><span class="toc-text">5.5 Routing 与 Prompt Chaining（路由与确定性提示链）</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E6%A8%A1%E5%BC%8F%E5%AF%B9%E6%AF%94%E4%B8%8E%E6%9E%B6%E6%9E%84%E9%80%89%E5%9E%8B%E6%8C%87%E5%8D%97"><span class="toc-text">六、模式对比与架构选型指南</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-%E5%A4%9A%E7%BB%B4%E7%89%B9%E5%BE%81%E5%AF%B9%E6%AF%94"><span class="toc-text">6.1 多维特征对比</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-%E9%80%89%E5%9E%8B%E5%86%B3%E7%AD%96%E8%B7%AF%E5%BE%84"><span class="toc-text">6.2 选型决策路径</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E7%94%9F%E4%BA%A7%E7%BA%A7%E5%8F%AF%E9%9D%A0%E6%80%A7%E4%B8%8E%E5%B7%A5%E7%A8%8B%E7%BA%A6%E6%9D%9F"><span class="toc-text">七、生产级可靠性与工程约束</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">八、总结</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-28.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"/></a><div class="content"><a class="title" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景">黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景</a><time datetime="2026-11-19T22:24:00.000Z" title="发表于 2026-11-20 06:24:00">2026-11-20</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-22.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Rust GPUI 架构解析与高性能原生 GUI 研发指南"/></a><div class="content"><a class="title" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南">Rust GPUI 架构解析与高性能原生 GUI 研发指南</a><time datetime="2026-10-27T22:24:00.000Z" title="发表于 2026-10-28 06:24:00">2026-10-28</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-08.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"/></a><div class="content"><a class="title" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入">Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入</a><time datetime="2026-10-25T22:24:00.000Z" title="发表于 2026-10-26 06:24:00">2026-10-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-14.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark SQL 核心原理解析与实战操作指南"/></a><div class="content"><a class="title" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南">Apache Spark SQL 核心原理解析与实战操作指南</a><time datetime="2026-10-23T22:24:00.000Z" title="发表于 2026-10-24 06:24:00">2026-10-24</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-06.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark (Scala) 核心接口与算子深度解析"/></a><div class="content"><a class="title" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析">Apache Spark (Scala) 核心接口与算子深度解析</a><time datetime="2026-10-21T22:24:00.000Z" title="发表于 2026-10-22 06:24:00">2026-10-22</time></div></div></div></div></div></div></main><footer id="footer" style="background-image: url(/img/cover/default_cover-30.jpg);"><div class="footer-flex"><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">我的轨迹</div><div class="footer-flex-content"><a href="/archives/2023/" target="_blank" title="🆕 2023">🆕 2023</a><a href="/archives/2024/" target="_blank" title="🆒 2024">🆒 2024</a><a href="/archives/2025/" target="_blank" title="👨‍👩‍👦 2025">👨‍👩‍👦 2025</a><a href="/archives/2026/" target="_blank" title="🆙 2026">🆙 2026</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">维度</div><div class="footer-flex-content"><a href="/categories/" target="_blank" title="📁 分类">📁 分类</a><a href="/tags/" target="_blank" title="🔖 标签">🔖 标签</a><a href="/categories/" target="_blank" title="📽️ 时间线">📽️ 时间线</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">其他</div><div class="footer-flex-content"><a href="/shuoshuo" target="_blank" title="💬 说说">💬 说说</a></div></div></div></div><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2023 - 2026 By TeaTang</span><span class="framework-info"><span class="footer-separator">|</span><span>框架 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://hexo.io">Hexo</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.7.3"></script><script src="/js/main.js?v=5.7.3"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload@19.1.3/dist/lazyload.iife.min.js"></script><div class="js-pjax"><script>(() => {
+  const changeScriptToMath = article => {
+    article.querySelectorAll('script[type^="math/tex"]').forEach(el => {
+      const display = /mode=display/.test(el.type)
+      const node = document.createElement(display ? 'div' : 'span')
+      node.textContent = display
+        ? `$$${el.textContent}$$`
+        : `$${el.textContent}$`
+      el.parentNode.replaceChild(node, el)
+    })
+  }
+
+  const loadMathjax = () => {
+    const article = document.getElementById('article-container')
+    if (!article || article.querySelector('.hbe-container')) return
+    changeScriptToMath(article)
+
+    if (!window.MathJax) {
+      window.MathJax = {
+        loader: {
+          load: [
+            // Four font extension packages (optional)
+            //- '[tex]/bbm',
+            //- '[tex]/bboldx',
+            //- '[tex]/dsfont',
+            '[tex]/mhchem',
+            'ui/lazy'
+          ],
+          paths: {
+            'mathjax-newcm': '[mathjax]/../@mathjax/mathjax-newcm-font',
+
+            //- // Four font extension packages (optional)
+            //- 'mathjax-bbm-extension': '[mathjax]/../@mathjax/mathjax-bbm-font-extension',
+            //- 'mathjax-bboldx-extension': '[mathjax]/../@mathjax/mathjax-bboldx-font-extension',
+            //- 'mathjax-dsfont-extension': '[mathjax]/../@mathjax/mathjax-dsfont-font-extension',
+            'mathjax-mhchem-extension': '[mathjax]/../@mathjax/mathjax-mhchem-font-extension'
+          }
+        },
+        output: {
+          font: 'mathjax-newcm',
+        },
+        tex: {
+          inlineMath: [['$', '$'], ['\\(', '\\)']],
+          tags: 'none',
+          packages: {
+            '[+]': [
+              'mhchem'
+            ]
+          }
+        },
+        chtml: {
+          scale: 1.1
+        },
+        options: {
+          lazyMargin: '200px',
+          enableMenu: true,
+          menuOptions: {
+            settings: {
+              enrich: false  // Turn off Braille and voice narration text automatic generation
+            }
+          },
+        }
+      }
+
+      const script = document.createElement('script')
+      script.src = 'https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-mml-chtml.min.js'
+      script.id = 'MathJax-script'
+      script.async = true
+      document.head.appendChild(script)
+    } else {
+      MathJax.typesetClear()
+      MathJax.typesetPromise([ article ])
+    }
+  }
+
+  btf.addGlobalFn('encrypt', loadMathjax, 'mathjax')
+  if (window.pjax) loadMathjax()
+  else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadMathjax)
+  else loadMathjax()
+})()</script><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}<\/body><\/html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (false) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@12.4.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (theme in value) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const destroyChart = canvas => {
+    const chart = canvas && window.Chart && Chart.getChart(canvas)
+    if (chart) chart.destroy()
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, destroy its chart and remove it to avoid rendering duplicates
+      if (existingCanvas) {
+        destroyChart(existingCanvas)
+        existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Destroy all charts before navigating away to avoid leaks
+  btf.addGlobalFn('pjaxSendOnce', () => {
+    document.querySelectorAll('.chartjs-wrap canvas').forEach(destroyChart)
+  }, 'chartjs')
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/btf.js"></script><script data-pjax src="/self/wordcloud.js"></script><canvas class="fireworks" mobile="false"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/fireworks.min.js"></script><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-ribbon.min.js" size="40" alpha="0.4" zIndex="1000" mobile="false" data-click="ture"></script><script id="canvas_nest" defer="defer" color="0,200,200" opacity="0.7" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js" defer="defer"></script><script>document.addEventListener('DOMContentLoaded', () => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([data-fancybox])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: false,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => {
+      try {
+        fn()
+      } catch (err) {
+        console.debug('Pjax callback failed:', err)
+      }
+    })
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      if (!item.parentNode) return
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || ''
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    const responseURL = e.request && e.request.responseURL
+    if (e.request && e.request.status === 404) {
+      true
+        ? pjax.loadUrl('/404.html')
+        : responseURL && (window.location.href = responseURL)
+    } else if (responseURL) {
+      window.location.href = responseURL
+    }
+  })
+})</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章" type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.7.3"></script></div></div></body></html>
