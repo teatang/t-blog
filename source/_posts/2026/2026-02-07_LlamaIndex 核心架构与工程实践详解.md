@@ -240,7 +240,7 @@ def build_tenant_query_engine(
 - 流程以 `StartEvent` 启动，经任意自定义 `Event`（支持循环、分支、并发 `send_event` 与 `collect_events`）推进，最终返回 `StopEvent` 终止；
 - 步骤间共享并发安全的 `Context` 对象用于保存会话状态与缓存。
 
-```mermaid
+{% mermaid %}
 flowchart LR
     S(["StartEvent"]) --> Ret["retrieve"]
     Ret -->|"RetrievedEvent"| Eval["grade_relevance"]
@@ -248,7 +248,7 @@ flowchart LR
     Eval -->|"召回不足且未超上限: RewriteEvent"| RW["rewrite_query"]
     RW -->|"RetryRetrieveEvent"| Ret
     Gen --> E(["StopEvent"])
-```
+{% endmermaid %}
 
 下面实现一个精简但完整的**纠正型 RAG（Corrective RAG）Workflow**，在召回质量不达标时自动触发查询改写与重试闭环：
 
