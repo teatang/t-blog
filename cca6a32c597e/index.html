@@ -1,0 +1,1035 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>LLM 推理加速核心机制：KV Cache 原理、显存瓶颈与工程优化详解 | 1024 维度</title><meta name="author" content="TeaTang"><meta name="copyright" content="TeaTang"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="KV Cache（Key–Value 缓存） 是自回归（Autoregressive）Decoder-only Transformer 在推理阶段的核心状态复用机制。它利用因果掩码（Causal Mask）的不变性，将每一层已计算过的历史词元键向量（Key）与值向量（Value）缓存在显存中，避免在生成每个新词元时对完整前缀序列重复执行前向投影，从而以显存空间换取计算时间。  本质权衡：KV C">
+<meta property="og:type" content="article">
+<meta property="og:title" content="LLM 推理加速核心机制：KV Cache 原理、显存瓶颈与工程优化详解">
+<meta property="og:url" content="https://blog.tbf1211.xx.kg/cca6a32c597e/index.html">
+<meta property="og:site_name" content="1024 维度">
+<meta property="og:description" content="KV Cache（Key–Value 缓存） 是自回归（Autoregressive）Decoder-only Transformer 在推理阶段的核心状态复用机制。它利用因果掩码（Causal Mask）的不变性，将每一层已计算过的历史词元键向量（Key）与值向量（Value）缓存在显存中，避免在生成每个新词元时对完整前缀序列重复执行前向投影，从而以显存空间换取计算时间。  本质权衡：KV C">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-05.jpg">
+<meta property="article:published_time" content="2026-03-20T22:24:00.000Z">
+<meta property="article:modified_time" content="2026-12-29T09:39:52.099Z">
+<meta property="article:author" content="TeaTang">
+<meta property="article:tag" content="AI">
+<meta property="article:tag" content="LLM">
+<meta property="article:tag" content="2026">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-05.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "LLM 推理加速核心机制：KV Cache 原理、显存瓶颈与工程优化详解",
+  "url": "https://blog.tbf1211.xx.kg/cca6a32c597e/",
+  "image": "https://blog.tbf1211.xx.kg/img/cover/default_cover-05.jpg",
+  "datePublished": "2026-03-20T22:24:00.000Z",
+  "dateModified": "2026-12-29T09:39:52.099Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "TeaTang",
+      "url": "https://blog.tbf1211.xx.kg"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon-1.ico"><link rel="canonical" href="https://blog.tbf1211.xx.kg/cca6a32c597e/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//fonts.googleapis.com" crossorigin=""/><meta name="google-site-verification" content="NdIUXAOVyGnnBhcrip0ksCawbdAzT0hlBZDE9u4jx6k"/><meta name="msvalidate.01" content="567E47D75E8DCF1282B9623AD914701E"/><meta name="baidu-site-verification" content="code-pE5rnuxcfD"/><link rel="stylesheet" href="/css/index.css?v=5.7.3"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const hour = new Date().getHours()
+          const start = 6
+          const end = 7
+          const isNight =
+            start < end
+                ? hour < start || hour >= end
+                : hour >= start || hour < end
+          if (theme === undefined) isNight ? activateDarkMode() : activateLightMode()
+          else theme === 'light' ? activateLightMode() : activateDarkMode()
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Titillium+Web&amp;display=swap" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":false,"top_n_per_article":1,"unescape":false,"pagination":{"enable":true,"hitsPerPage":8},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":400,"highlightFullpage":true,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: true,
+    post: true
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: {"limitCount":150,"languages":{"author":"作者: TeaTang","link":"链接: ","source":"来源: 1024 维度","info":"著作权归作者所有。商业转载请联系作者获得授权，非商业转载请注明出处。"}},
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.1/dist/infinitegrid.min.js',
+    buttonText: '加载更多',
+    errorText: '画廊加载失败'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: true,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'LLM 推理加速核心机制：KV Cache 原理、显存瓶颈与工程优化详解',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="preconnect" href="https://jsd.012700.xyz"><link href="/self/btf.css" rel="stylesheet"><meta name="generator" content="Hexo 7.3.0"><link rel="alternate" href="/atom.xml" title="1024 维度" type="application/atom+xml">
+</head><body><script>window.__TAG_DATA__={"2023":198,"2024":195,"2025":237,"2026":115,"非对称加密":1,"DHCP":1,"TCP":2,"KCP":1,"ORM":7,"Hyper-V":2,"Monorepo":2,"CSS":9,"去中心化":13,"AWS":1,"ESP-IDF":2,"Markdown":4,"元编程":3,"移动开发":5,"Solr":3,"设计模式":2,"React":8,"Web3.0":13,"浏览器扩展":1,"硬件协议":6,"AI":62,"Axios":1,"Java":40,"VMess":1,"Gateway":1,"哈希表":3,"疫苗":3,"儿童教育":7,"网络设备":3,"Electron":1,"世纪难题":1,"硬件相关":7,"Pandas":1,"OpenCV":1,"NAS":6,"异步编程":7,"传统医学":2,"PostgreSQL":4,"协程":1,"英语学习":18,"产后知识":12,"Godot":3,"Flutter":1,"cache":2,"数据结构":18,"开发工具":37,"开发框架":1,"编码解码":2,"算法":9,"Less":1,"Web":7,"STUN":1,"RTSP":1,"GUI":1,"源码分析":1,"Web技术":17,"GitHub":3,"云服务":18,"GDScript":3,"网络技术":38,"闭包":4,"大数据":1,"HTMX":1,"重放攻击":1,"Msfvenom":1,"REALITY":1,"AS4837/AS9929":1,"泛型":6,"编程语法":24,"游戏开发":5,"现代医学":5,"Cron":2,"对称加密":3,"容器技术":5,"Arduino":3,"Transformer":1,"编程规范":2,"TUIC":1,"模板引擎":2,"TypeScript":12,"网络协议":41,"Makefile":3,"ESP32单片机":10,"加密算法":12,"Nginx":2,"FRP":1,"Hysteria2":2,"Unicode":2,"NoSQL":1,"数据处理":2,"Stylus":1,"Prompt":1,"包管理":8,"网络安全":24,"音乐":11,"RAID":2,"WSL2":1,"程序设计":110,"WebGL":4,"构图":2,"分布式系统":12,"Docker":11,"名著":6,"依赖注入":1,"log":1,"XML":1,"身份认证":4,"语言版本":6,"JVM":2,"SOCKS5":1,"认证":1,"计算机网络":130,"Redis":4,"反盗版":1,"编程技巧":7,"XPath":1,"函数式编程":5,"LLM":42,"P2P":1,"电子元件":6,"代码生成":7,"科学计算":1,"Scala":5,"Vue":11,"逆向工程":2,"goroutine":16,"API":3,"并发编程":14,"数据库":6,"测试":8,"Pydantic":1,"文件系统":4,"防火墙":3,"限流算法":1,"开源协议":1,"TanStackQuery":1,"Requests":1,"游戏技术":1,"医学知识":24,"Beautiful Soup":1,"NumPy":2,"TresJS":1,"Pinia":2,"Three.js":2,"PHP":8,"Prometheus":4,"WebAssembly":1,"符号语法":4,"WebSocket":2,"Trojan":1,"Kubernetes":1,"简谱":3,"单词记忆":18,"gRPC":1,"Golang":83,"DNS":1,"RPC":2,"爬虫":2,"Loki":2,"ETH":4,"Linux":26,"Next.js":3,"Telegram":1,"HTTPS":2,"拥塞控制算法":1,"艺术":11,"Grafana":3,"AEAD":1,"WebView":1,"进程管理":3,"macOS":20,"HTML":7,"Git":11,"数学":4,"Lint":4,"Netlify":1,"HLS":3,"编码规范":32,"Serverless":14,"日志":1,"Sass":1,"Vercel":4,"Web影音":5,"Shell":5,"ANN":5,"硬件编程":32,"装饰器":1,"数据校验":3,"UDP":3,"Python":49,"渗透测试":5,"Server":5,"计算机视觉":8,"乐理":11,"原型链":1,"WebDAV":1,"分布式":1,"TailwindCSS":1,"Gin":1,"身份验证":1,"代码质量":4,"SQLite":2,"内存泄漏":4,"几何":2,"Node.js":10,"嵌入式系统":32,"OAuth2.0":1,"lxml":1,"LangChain":12,"NAT":1,"Vite":2,"学习技巧":5,"性能优化":2,"C/C++":2,"随机数":2,"CI/CD":20,"循环依赖":2,"CN2":1,"项目构建":31,"匹配模式":1,"Spring":2,"Ai":1,"信息技术":2,"桌面开发":3,"帧率":1,"跨域":1,"TCP/IP":1,"PostCSS":1,"Metasploit":3,"TLS":5,"数据监控":5,"MySQL":4,"提示词":1,"CMI":1,"命令行":15,"Lean":1,"SQL":1,"Promise":6,"RAG":6,"Rust":25,"GC":5,"网络爬虫":2,"HTTP":7,"UUID":2,"Shadowsocks":1,"PayFi":2,"中间件":10,"向量":14,"电影":3,"图像处理":1,"区块链":13,"Windows":9,"网络编程":1,"哈希算法":3,"Ubuntu":1,"微服务":3,"心理学":2,"Cloudflare":3,"前端技术":95,"VLESS":3,"负载均衡":2,"消息队列":1,"NIO":3,"比特币":1,"JavaScript":49,"虚拟机":3,"JDBC":3,"编程范式":14,"代理协议":15,"指针":1,"BaaS":1};</script><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">751</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">275</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg fixed" id="page-header" style="background-image: url(/img/cover/default_cover-05.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">1024 维度</span></a><a class="nav-page-title" href="/"><span class="site-name">LLM 推理加速核心机制：KV Cache 原理、显存瓶颈与工程优化详解</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">LLM 推理加速核心机制：KV Cache 原理、显存瓶颈与工程优化详解</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-03-20T22:24:00.000Z" title="发表于 2026-03-21 06:24:00">2026-03-21</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/AI/">AI</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/AI/LLM/">LLM</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">4141</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>18 分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p><strong>KV Cache（Key–Value 缓存）</strong> 是自回归（Autoregressive）Decoder-only Transformer 在推理阶段的核心状态复用机制。它利用<strong>因果掩码（Causal Mask）的不变性</strong>，将每一层已计算过的历史词元键向量（Key）与值向量（Value）缓存在显存中，避免在生成每个新词元时对完整前缀序列重复执行前向投影，从而以<strong>显存空间换取计算时间</strong>。</p>
+</blockquote>
+<div class="note info flat"><p>本质权衡：<strong>KV Cache 不改变模型的数学输出，也不减少单次生成的最终权重读取量</strong>。它消除的是历史前缀的重复 $Q, K, V$ 投影、MLP 与层归一化计算，使推理引擎能够把单步 Decode 的注意力计算复杂度从 $O(t^2)$ 降至 $O(t)$——但代价是将 LLM 推理从<strong>计算受限（Compute-Bound）<strong>迅速推向</strong>显存容量与带宽受限（Memory-Bound）</strong>。</p>
+</div>
+<hr>
+<h2 id="一、核心概念与问题背景"><a href="#一、核心概念与问题背景" class="headerlink" title="一、核心概念与问题背景"></a>一、核心概念与问题背景</h2><h3 id="1-1-关键概念定义"><a href="#1-1-关键概念定义" class="headerlink" title="1.1 关键概念定义"></a>1.1 关键概念定义</h3><ul>
+<li><strong>自回归生成（Autoregressive Generation）</strong>：模型每步仅预测一个新词元 $x_t$，再将其拼接至输入序列末尾继续预测 $x_{t+1}$，直至生成结束符 <code>&lt;EOS&gt;</code> 或达到最大长度上限。</li>
+<li><strong>Prefill（预填充阶段）</strong>：对用户输入的完整 Prompt（长度 $S_p$）执行一次并行前向计算，生成首个输出词元并初始化全部层的 KV Cache。该阶段计算密度高，属于典型的 <strong>Compute-Bound</strong>。</li>
+<li><strong>Decode（解码阶段）</strong>：自第 2 个输出词元开始，每次仅将上一步生成的单个词元送入模型，读取并追加更新 KV Cache。该阶段计算量极小但每步都需搬运全部模型权重与历史 KV Cache，属于典型的 <strong>Memory-Bandwidth Bound</strong>。</li>
+<li><strong>算术强度（Arithmetic Intensity）</strong>：算法每搬运 1 Byte 显存数据所执行的浮点运算次数（单位：$\text{FLOPs&#x2F;Byte}$）。当算术强度低于 GPU 的计算&#x2F;带宽比（Ridge Point）时，算子性能完全由显存带宽（HBM Bandwidth）决定。</li>
+<li><strong>HBM &#x2F; SRAM</strong>：GPU 显存层次结构中，HBM（高带宽显存）容量大但带宽相对有限；片上 SRAM（Shared Memory &#x2F; Register）速度极快但容量很小（每 SM 仅百 KB 级）。</li>
+</ul>
+<h3 id="1-2-为什么可以缓存-K-、-V-，而不需要缓存-Q-？"><a href="#1-2-为什么可以缓存-K-、-V-，而不需要缓存-Q-？" class="headerlink" title="1.2 为什么可以缓存 $K$、$V$，而不需要缓存 $Q$？"></a>1.2 为什么可以缓存 $K$、$V$，而不需要缓存 $Q$？</h3><p>在因果自注意力（Causal Self-Attention）中，任意位置 $i$ 的输出严格只依赖位置 $j \le i$ 的信息：</p>
+<p>$$z_i &#x3D; \sum_{j&#x3D;1}^{i} \frac{\exp!\left(\frac{q_i^\top k_j}{\sqrt{d_k}}\right)}{\sum_{u&#x3D;1}^{i} \exp!\left(\frac{q_i^\top k_u}{\sqrt{d_k}}\right)}, v_j$$</p>
+<p>观察生成第 $t$ 个词元时的计算依赖关系，可以得出三条决定性性质：</p>
+<ol>
+<li><strong>历史 $K, V$ 严格不变</strong>：只要前缀词元 $x_1, \dots, x_{t-1}$ 已经确定，因果掩码保证后续新增词元 $x_t$ 不会影响任何历史隐藏状态 $h_1, \dots, h_{t-1}$，因此每一层对应的 $k_j, v_j$（$j &lt; t$）<strong>在后续所有解码步中恒定不变</strong>，可直接复用。</li>
+<li><strong>历史 $Q$ 永不再被访问</strong>：计算第 $t$ 步的新隐藏状态只需要最新查询向量 $q_t$ 与所有键值 $K_{1:t}, V_{1:t}$ 交互；历史查询向量 $q_1, \dots, q_{t-1}$ 在各自生成完毕后即失去作用，无需缓存。</li>
+<li><strong>无缓存的冗余爆炸</strong>：若不使用 KV Cache，生成 $N$ 个输出词元需要执行 $N$ 次完整长度的矩阵乘法，总注意力计算量随序列长度呈三次方量级增长（$\sum_{t&#x3D;1}^{N} t^2 \sim O(N^3)$）；启用 KV Cache 后，每次 Decode 仅执行向量-矩阵乘（GEMV），总注意力计算量降至 $O(N^2)$（单步 $O(t)$）。</li>
+</ol>
+<hr>
+<h2 id="二、KV-Cache-运行机制与-Prefill-Decode-流程"><a href="#二、KV-Cache-运行机制与-Prefill-Decode-流程" class="headerlink" title="二、KV Cache 运行机制与 Prefill &#x2F; Decode 流程"></a>二、KV Cache 运行机制与 Prefill &#x2F; Decode 流程</h2><div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TB
+    subgraph Prefill[&quot;Prefill 阶段（并行处理 Prompt x₁..xₚ）&quot;]
+        P_In[&quot;输入序列 [B, S_p, d_model]&quot;] --&gt; P_QKV[&quot;并行投影 Q, K, V&quot;]
+        P_QKV --&gt; P_Attn[&quot;因果自注意力&lt;br&#x2F;&gt;输出首词元 x_{p+1}&quot;]
+        P_QKV --&gt;|&quot;写入全部层&quot;| Cache[(&quot;KV Cache (显存)&lt;br&#x2F;&gt;K: [1..p], V: [1..p]&quot;)]
+    end
+
+    subgraph Decode[&quot;Decode 阶段（第 t 步，单词元 x_t）&quot;]
+        D_In[&quot;单词元 [B, 1, d_model]&quot;] --&gt; D_QKV[&quot;仅计算 q_t, k_t, v_t&lt;br&#x2F;&gt;(并施加位置 t 的 RoPE)&quot;]
+        D_QKV --&gt;|&quot;追加 k_t, v_t&quot;| Cache
+        Cache --&gt;|&quot;读取 K_{1:t}, V_{1:t}&quot;| D_Attn[&quot;单步 Attention&lt;br&#x2F;&gt;q_t · K_{1:t}ᵀ → Softmax → · V_{1:t}&quot;]
+        D_QKV --&gt; D_Attn
+        D_Attn --&gt; D_Out[&quot;预测下一词元 x_{t+1}&quot;]
+    end
+
+    Prefill --&gt; Decode
+  </pre></div>
+
+<p>工程上，每一层（Layer $l &#x3D; 1, \dots, L$）都维护独立的一对缓存张量，逻辑形状通常为：</p>
+<p>$$K^{(l)}<em>{\text{cache}},, V^{(l)}</em>{\text{cache}} \in \mathbb{R}^{B \times H_{kv} \times S_{\text{cur}} \times d_h}$$</p>
+<p>其中 $B$ 为并发批大小（Batch Size），$H_{kv}$ 为 KV 头数，$S_{\text{cur}}$ 为当前已缓存序列长度，$d_h$ 为单头维度。</p>
+<div class="note info flat"><p><strong>关于位置编码（RoPE）的关键细节</strong>：在采用旋转位置编码（RoPE）的现代 LLM 中，标准 MHA&#x2F;GQA 实现缓存的 $K$ 是<strong>已经施加绝对位置旋转矩阵 $R_p$ 之后的 $k_p^{\text{rot}} &#x3D; R_p k_p$</strong>。因此在 Prefill 或 Decode 写入缓存前，必须传入正确的全局位置偏移量 <code>position_id</code>（<code>start_pos</code>），一旦写入后，后续步骤无需也不应再对历史 $K$ 重复施加 RoPE。</p>
+</div>
+
+<hr>
+<h2 id="三、显存占用公式与硬件带宽瓶颈"><a href="#三、显存占用公式与硬件带宽瓶颈" class="headerlink" title="三、显存占用公式与硬件带宽瓶颈"></a>三、显存占用公式与硬件带宽瓶颈</h2><h3 id="3-1-KV-Cache-显存计算公式"><a href="#3-1-KV-Cache-显存计算公式" class="headerlink" title="3.1 KV Cache 显存计算公式"></a>3.1 KV Cache 显存计算公式</h3><p>设模型共有 $L$ 个 Transformer 层、并发请求数为 $B$、单请求总序列长度（Prompt + Output）为 $S$、每层 KV 头数为 $H_{kv}$、单头维度为 $d_h$、元素数据类型字节数为 $b$（FP32 取 $4$，FP16&#x2F;BF16 取 $2$，FP8&#x2F;INT8 取 $1$），因需同时存储 $K$ 和 $V$ 两份张量，显存占用为：</p>
+<p>$$\text{Memory}<em>{\text{KV}} &#x3D; 2 \times B \times L \times S \times H</em>{kv} \times d_h \times b \quad \text{(Bytes)}$$</p>
+<h3 id="3-2-主流模型实算对照（BF16，-b-2-）"><a href="#3-2-主流模型实算对照（BF16，-b-2-）" class="headerlink" title="3.2 主流模型实算对照（BF16，$b &#x3D; 2$）"></a>3.2 主流模型实算对照（BF16，$b &#x3D; 2$）</h3><table>
+<thead>
+<tr>
+<th align="left">模型规格</th>
+<th align="center">$L$</th>
+<th align="center">$H_q$</th>
+<th align="center">$H_{kv}$</th>
+<th align="center">$d_h$</th>
+<th align="center">单请求单 Token 开销</th>
+<th align="center">单请求 8K ($8192$)</th>
+<th align="center">单请求 128K ($131072$)</th>
+<th align="center">$B&#x3D;32,\ S&#x3D;8\text{K}$ 总开销</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>Llama-3 8B</strong> (GQA 4:1)</td>
+<td align="center">32</td>
+<td align="center">32</td>
+<td align="center">8</td>
+<td align="center">128</td>
+<td align="center">$128\text{ KiB}$</td>
+<td align="center">$1.0\text{ GiB}$</td>
+<td align="center">$16.0\text{ GiB}$</td>
+<td align="center">$32.0\text{ GiB}$</td>
+</tr>
+<tr>
+<td align="left"><strong>Llama-3 70B</strong> (GQA 8:1)</td>
+<td align="center">80</td>
+<td align="center">64</td>
+<td align="center">8</td>
+<td align="center">128</td>
+<td align="center">$320\text{ KiB}$</td>
+<td align="center">$2.5\text{ GiB}$</td>
+<td align="center">$40.0\text{ GiB}$</td>
+<td align="center">$80.0\text{ GiB}$</td>
+</tr>
+<tr>
+<td align="left"><strong>Llama-2 7B</strong> (MHA 1:1)</td>
+<td align="center">32</td>
+<td align="center">32</td>
+<td align="center">32</td>
+<td align="center">128</td>
+<td align="center">$512\text{ KiB}$</td>
+<td align="center">$4.0\text{ GiB}$</td>
+<td align="center">$64.0\text{ GiB}$</td>
+<td align="center">$128.0\text{ GiB}$</td>
+</tr>
+</tbody></table>
+<p>上表揭示了两个生产现实：</p>
+<ol>
+<li><strong>长上下文下 KV Cache 可反超模型权重本身</strong>：BF16 精度下 Llama-3 8B 权重约 $16\text{ GB}$，仅<strong>单个</strong> 128K 上下文请求的 KV Cache 就达 $16\text{ GiB}$。</li>
+<li><strong>GQA 带来数倍容量收益</strong>：Llama-3 8B 与 Llama-2 7B 同为 32 层、$d_h&#x3D;128$，仅因 $H_{kv}$ 从 32 降至 8，单 Token KV Cache 直接缩减为原来的 $1&#x2F;4$。</li>
+</ol>
+<h3 id="3-3-为什么-Decode-阶段受制于显存带宽？"><a href="#3-3-为什么-Decode-阶段受制于显存带宽？" class="headerlink" title="3.3 为什么 Decode 阶段受制于显存带宽？"></a>3.3 为什么 Decode 阶段受制于显存带宽？</h3><p>在单个 Batch Size（$B&#x3D;1$）的 Decode 步骤中，每次读取一层的 $K_{\text{cache}}, V_{\text{cache}}$（共 $2 \cdot S \cdot H_{kv} \cdot d_h \cdot b$ Bytes），执行的点积与加权求和浮点运算总数约为 $4 \cdot S \cdot H_q \cdot d_h$ FLOPs。其注意力算子算术强度约为：</p>
+<p>$$\text{AI}<em>{\text{attn}} \approx \frac{4 \cdot S \cdot H_q \cdot d_h}{2 \cdot S \cdot H</em>{kv} \cdot d_h \cdot b} &#x3D; \frac{2}{b} \cdot \frac{H_q}{H_{kv}} \quad (\text{FLOPs&#x2F;Byte})$$</p>
+<p>在 BF16（$b &#x3D; 2$）下：</p>
+<ul>
+<li>对于 MHA（$H_q &#x2F; H_{kv} &#x3D; 1$），$\text{AI}_{\text{attn}} \approx 1\text{ FLOP&#x2F;Byte}$；</li>
+<li>对于 8:1 的 GQA（$H_q &#x2F; H_{kv} &#x3D; 8$），$\text{AI}_{\text{attn}} \approx 8\text{ FLOPs&#x2F;Byte}$。</li>
+</ul>
+<p>而现代数据中心 GPU（如 H100 SXM5，BF16 算力约 $989\text{ TFLOPS}$，HBM3 带宽约 $3.35\text{ TB&#x2F;s}$）的计算&#x2F;带宽平衡点（Ridge Point）高达：</p>
+<p>$$\text{Ridge Point}_{\text{H100}} \approx \frac{989\text{ TFLOPS}}{3.35\text{ TB&#x2F;s}} \approx 295\text{ FLOPs&#x2F;Byte}$$</p>
+<p>算术强度远低于 $295$，意味着 <strong>Decode 阶段绝大部分时间里 GPU 算力单元都在空闲等待数据从 HBM 搬运到片上 SRAM</strong>。这也是为什么增大 Batch Size（Continuous Batching）与压缩 KV 体积能同时显著提升推理吞吐（tokens&#x2F;s）。</p>
+<hr>
+<h2 id="四、PyTorch-最小-KV-Cache-实现（预分配缓冲区-GQA）"><a href="#四、PyTorch-最小-KV-Cache-实现（预分配缓冲区-GQA）" class="headerlink" title="四、PyTorch 最小 KV Cache 实现（预分配缓冲区 + GQA）"></a>四、PyTorch 最小 KV Cache 实现（预分配缓冲区 + GQA）</h2><p>在手写推理代码时，应避免每步调用 <code>torch.cat</code> 反复分配并拷贝整段历史张量（会产生严重显存碎片与 $O(S^2)$ 拷贝开销）。以下示例展示更贴近工程实践的**静态预分配缓冲区（Static Cache）**写法，同时兼容 Prefill、Chunked Prefill 与单步 Decode：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br><span class="line">77</span><br><span class="line">78</span><br><span class="line">79</span><br><span class="line">80</span><br><span class="line">81</span><br><span class="line">82</span><br><span class="line">83</span><br><span class="line">84</span><br><span class="line">85</span><br><span class="line">86</span><br><span class="line">87</span><br><span class="line">88</span><br><span class="line">89</span><br><span class="line">90</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> math</span><br><span class="line"><span class="keyword">import</span> torch</span><br><span class="line"><span class="keyword">import</span> torch.nn <span class="keyword">as</span> nn</span><br><span class="line"><span class="keyword">import</span> torch.nn.functional <span class="keyword">as</span> F</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">KVCache</span>:</span><br><span class="line">    <span class="string">&quot;&quot;&quot;单层静态预分配 KV Cache，消除每步 torch.cat 的重复拷贝开销。&quot;&quot;&quot;</span></span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">__init__</span>(<span class="params"></span></span><br><span class="line"><span class="params">        self,</span></span><br><span class="line"><span class="params">        max_batch_size: <span class="built_in">int</span>,</span></span><br><span class="line"><span class="params">        n_kv_heads: <span class="built_in">int</span>,</span></span><br><span class="line"><span class="params">        max_seq_len: <span class="built_in">int</span>,</span></span><br><span class="line"><span class="params">        head_dim: <span class="built_in">int</span>,</span></span><br><span class="line"><span class="params">        device: torch.device | <span class="built_in">str</span> = <span class="string">&quot;cpu&quot;</span>,</span></span><br><span class="line"><span class="params">        dtype: torch.dtype = torch.bfloat16,</span></span><br><span class="line"><span class="params">    </span>):</span><br><span class="line">        shape = (max_batch_size, n_kv_heads, max_seq_len, head_dim)</span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">k</span> = torch.<span class="title function_ invoke__">zeros</span>(shape, device=device, dtype=dtype)</span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">v</span> = torch.<span class="title function_ invoke__">zeros</span>(shape, device=device, dtype=dtype)</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">update</span>(<span class="params"></span></span><br><span class="line"><span class="params">        self, start_pos: <span class="built_in">int</span>, k_new: torch.Tensor, v_new: torch.Tensor</span></span><br><span class="line"><span class="params">    </span>) -&gt; <span class="built_in">tuple</span>[torch.<span class="property">Tensor</span>, torch.<span class="property">Tensor</span>]:</span><br><span class="line">        <span class="comment"># k_new, v_new: [B, n_kv_heads, seq_len, head_dim]</span></span><br><span class="line">        bsz, _, seq_len, _ = k_new.<span class="property">shape</span></span><br><span class="line">        end_pos = start_pos + seq_len</span><br><span class="line">        <span class="variable language_">self</span>.k[:bsz, :, start_pos:end_pos, :] = k_new</span><br><span class="line">        <span class="variable language_">self</span>.v[:bsz, :, start_pos:end_pos, :] = v_new</span><br><span class="line">        <span class="comment"># 返回切片视图（零拷贝），包含从 0 到 end_pos 的完整有效历史</span></span><br><span class="line">        <span class="keyword">return</span> (</span><br><span class="line">            <span class="variable language_">self</span>.k[:bsz, :, :end_pos, :],</span><br><span class="line">            <span class="variable language_">self</span>.v[:bsz, :, :end_pos, :],</span><br><span class="line">        )</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">CachedGQAAttention</span>(nn.<span class="property">Module</span>):</span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">__init__</span>(<span class="params">self, d_model: <span class="built_in">int</span>, n_heads: <span class="built_in">int</span>, n_kv_heads: <span class="built_in">int</span></span>):</span><br><span class="line">        <span class="built_in">super</span>().<span class="title function_ invoke__">__init__</span>()</span><br><span class="line">        <span class="keyword">assert</span> d_model % n_heads == <span class="number">0</span> <span class="keyword">and</span> n_heads % n_kv_heads == <span class="number">0</span></span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">n_heads</span> = n_heads</span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">n_kv_heads</span> = n_kv_heads</span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">head_dim</span> = d_model // n_heads</span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">n_rep</span> = n_heads // n_kv_heads</span><br><span class="line"></span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">w_q</span> = nn.<span class="title function_ invoke__">Linear</span>(d_model, n_heads * <span class="variable language_">self</span>.<span class="property">head_dim</span>, bias=<span class="literal">False</span>)</span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">w_k</span> = nn.<span class="title function_ invoke__">Linear</span>(d_model, n_kv_heads * <span class="variable language_">self</span>.<span class="property">head_dim</span>, bias=<span class="literal">False</span>)</span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">w_v</span> = nn.<span class="title function_ invoke__">Linear</span>(d_model, n_kv_heads * <span class="variable language_">self</span>.<span class="property">head_dim</span>, bias=<span class="literal">False</span>)</span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">w_o</span> = nn.<span class="title function_ invoke__">Linear</span>(n_heads * <span class="variable language_">self</span>.<span class="property">head_dim</span>, d_model, bias=<span class="literal">False</span>)</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">forward</span>(<span class="params"></span></span><br><span class="line"><span class="params">        self,</span></span><br><span class="line"><span class="params">        x: torch.Tensor,</span></span><br><span class="line"><span class="params">        kv_cache: KVCache,</span></span><br><span class="line"><span class="params">        start_pos: <span class="built_in">int</span>,</span></span><br><span class="line"><span class="params">    </span>) -&gt; torch.<span class="property">Tensor</span>:</span><br><span class="line">        <span class="comment"># Prefill 时 seq_len &gt; 1, start_pos = 0</span></span><br><span class="line">        <span class="comment"># Decode 时 seq_len = 1, start_pos = 当前已生成总长度</span></span><br><span class="line">        bsz, seq_len, _ = x.<span class="property">shape</span></span><br><span class="line"></span><br><span class="line">        q = <span class="variable language_">self</span>.<span class="title function_ invoke__">w_q</span>(x).<span class="title function_ invoke__">view</span>(bsz, seq_len, <span class="variable language_">self</span>.<span class="property">n_heads</span>, <span class="variable language_">self</span>.<span class="property">head_dim</span>).<span class="title function_ invoke__">transpose</span>(<span class="number">1</span>, <span class="number">2</span>)</span><br><span class="line">        k = <span class="variable language_">self</span>.<span class="title function_ invoke__">w_k</span>(x).<span class="title function_ invoke__">view</span>(bsz, seq_len, <span class="variable language_">self</span>.<span class="property">n_kv_heads</span>, <span class="variable language_">self</span>.<span class="property">head_dim</span>).<span class="title function_ invoke__">transpose</span>(<span class="number">1</span>, <span class="number">2</span>)</span><br><span class="line">        v = <span class="variable language_">self</span>.<span class="title function_ invoke__">w_v</span>(x).<span class="title function_ invoke__">view</span>(bsz, seq_len, <span class="variable language_">self</span>.<span class="property">n_kv_heads</span>, <span class="variable language_">self</span>.<span class="property">head_dim</span>).<span class="title function_ invoke__">transpose</span>(<span class="number">1</span>, <span class="number">2</span>)</span><br><span class="line"></span><br><span class="line">        <span class="comment"># (真实模型中，此处使用 position_ids = [start_pos .. start_pos+seq_len-1] 对 q, k 施加 RoPE)</span></span><br><span class="line"></span><br><span class="line">        <span class="comment"># 写入缓存并获取 [B, n_kv_heads, total_len, head_dim]</span></span><br><span class="line">        k_full, v_full = kv_cache.<span class="title function_ invoke__">update</span>(start_pos, k, v)</span><br><span class="line">        total_len = k_full.<span class="property">shap</span>e[<span class="number">2</span>]</span><br><span class="line"></span><br><span class="line">        <span class="comment"># GQA 键值头扩展（实际 CUDA Kernel 中直接按索引广播读，无需显式 copy）</span></span><br><span class="line">        <span class="keyword">if</span> <span class="variable language_">self</span>.<span class="property">n_rep</span> &gt; <span class="number">1</span>:</span><br><span class="line">            k_full = k_full.<span class="title function_ invoke__">repeat_interleave</span>(<span class="variable language_">self</span>.<span class="property">n_rep</span>, dim=<span class="number">1</span>)</span><br><span class="line">            v_full = v_full.<span class="title function_ invoke__">repeat_interleave</span>(<span class="variable language_">self</span>.<span class="property">n_rep</span>, dim=<span class="number">1</span>)</span><br><span class="line"></span><br><span class="line">        scores = torch.<span class="title function_ invoke__">matmul</span>(q, k_full.<span class="title function_ invoke__">transpose</span>(-<span class="number">2</span>, -<span class="number">1</span>)) / math.<span class="title function_ invoke__">sqrt</span>(<span class="variable language_">self</span>.<span class="property">head_dim</span>)</span><br><span class="line"></span><br><span class="line">        <span class="comment"># Prefill 或 Chunked Prefill (seq_len &gt; 1) 需要因果掩码：</span></span><br><span class="line">        <span class="comment"># 查询局部索引 i 对应全局位置 start_pos + i，只能看到列 j &lt;= start_pos + i</span></span><br><span class="line">        <span class="keyword">if</span> seq_len &gt; <span class="number">1</span>:</span><br><span class="line">            q_pos = torch.<span class="title function_ invoke__">arange</span>(start_pos, start_pos + seq_len, device=x.<span class="property">device</span>)[:, <span class="literal">None</span>]</span><br><span class="line">            k_pos = torch.<span class="title function_ invoke__">arange</span>(total_len, device=x.<span class="property">device</span>)[<span class="literal">None</span>, :]</span><br><span class="line">            scores = scores.<span class="title function_ invoke__">masked_fill</span>(k_pos &gt; q_pos, <span class="built_in">float</span>(<span class="string">&quot;-inf&quot;</span>))</span><br><span class="line"></span><br><span class="line">        <span class="comment"># Decode (seq_len == 1) 时 q 位于最后，可合法访问全部 0..start_pos，无需掩码</span></span><br><span class="line">        attn = F.<span class="title function_ invoke__">softmax</span>(scores, dim=-<span class="number">1</span>)</span><br><span class="line">        out = torch.<span class="title function_ invoke__">matmul</span>(attn, v_full)</span><br><span class="line">        out = out.<span class="title function_ invoke__">transpose</span>(<span class="number">1</span>, <span class="number">2</span>).<span class="title function_ invoke__">contiguous</span>().<span class="title function_ invoke__">view</span>(bsz, seq_len, -<span class="number">1</span>)</span><br><span class="line">        <span class="keyword">return</span> <span class="variable language_">self</span>.<span class="title function_ invoke__">w_o</span>(out)</span><br></pre></td></tr></table></figure>
+
+<hr>
+<h2 id="五、生产级-KV-Cache-优化技术全景"><a href="#五、生产级-KV-Cache-优化技术全景" class="headerlink" title="五、生产级 KV Cache 优化技术全景"></a>五、生产级 KV Cache 优化技术全景</h2><p>面对高并发与百万级上下文需求，工业界推理引擎（vLLM、SGLang、TensorRT-LLM 等）围绕<strong>压缩、分页、复用、量化与驱逐</strong>构建了五层优化体系。</p>
+<h3 id="5-1-显存管理革命：PagedAttention"><a href="#5-1-显存管理革命：PagedAttention" class="headerlink" title="5.1 显存管理革命：PagedAttention"></a>5.1 显存管理革命：PagedAttention</h3><p>传统推理框架为每个请求一次性预留 <code>max_seq_len</code> 连续显存，导致严重的三类浪费：</p>
+<ul>
+<li><strong>内部碎片（Internal Fragmentation）</strong>：实际生成远短于预留上限；</li>
+<li><strong>预留浪费（Over-reservation）</strong>：未来可能用到的槽位提前独占显存，压低最大并发 Batch；</li>
+<li><strong>外部碎片（External Fragmentation）</strong>：变长请求释放后留下无法拼合的小块空洞。</li>
+</ul>
+<p><strong>PagedAttention</strong>（vLLM 核心技术）借鉴操作系统虚拟内存分页思想，将每个请求的逻辑 KV Cache 切分为固定大小的 <strong>Block（如每块 16 或 32 个 Token）</strong>，通过 <strong>Block Table</strong> 动态映射到显存中<strong>不连续的物理块</strong>：</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+    subgraph ReqA[&quot;请求 A（逻辑连续）&quot;]
+        A0[&quot;Block 0&lt;br&#x2F;&gt;(System Prompt)&quot;]
+        A1[&quot;Block 1&lt;br&#x2F;&gt;(User Q_A)&quot;]
+        A2[&quot;Block 2&lt;br&#x2F;&gt;(Answer A)&quot;]
+    end
+
+    subgraph ReqB[&quot;请求 B（逻辑连续）&quot;]
+        B0[&quot;Block 0&lt;br&#x2F;&gt;(System Prompt)&quot;]
+        B1[&quot;Block 1&lt;br&#x2F;&gt;(User Q_B)&quot;]
+    end
+
+    subgraph Phys[&quot;GPU 物理显存 Block Pool（按需分配，非连续）&quot;]
+        P0[&quot;Phys #0: System Prompt&quot;]
+        P1[&quot;Phys #1: Answer A&quot;]
+        P2[&quot;Phys #2: (空闲)&quot;]
+        P3[&quot;Phys #3: User Q_B&quot;]
+        P4[&quot;Phys #4: User Q_A&quot;]
+    end
+
+    A0 --&gt;|&quot;引用计数&#x3D;2&quot;| P0
+    B0 --&gt;|&quot;共享 (COW)&quot;| P0
+    A1 --&gt; P4
+    A2 --&gt; P1
+    B1 --&gt; P3
+  </pre></div>
+
+<p>PagedAttention 将 KV Cache 显存浪费从 $60%\text{–}80%$ 压低至 <strong>$4%$ 以下</strong>，并且天然通过**引用计数 + 写时复制（Copy-on-Write）**支持 Beam Search、Parallel Sampling 以及跨请求共享前缀。</p>
+<h3 id="5-2-架构级压缩：GQA、MQA-与-MLA"><a href="#5-2-架构级压缩：GQA、MQA-与-MLA" class="headerlink" title="5.2 架构级压缩：GQA、MQA 与 MLA"></a>5.2 架构级压缩：GQA、MQA 与 MLA</h3><p>在模型设计层面直接削减每 Token 的 KV 表示维度：</p>
+<ul>
+<li><strong>GQA（Grouped-Query Attention）</strong>：将多个 Query 头分组共享同一组 KV 头（如 Llama-3 &#x2F; Qwen 系列），是当前最通用的平衡方案。</li>
+<li><strong>MLA（Multi-Head Latent Attention，DeepSeek-V2&#x2F;V3 等）</strong>：不再直接缓存展开后的多头 $K, V$，而是通过低秩联合投影只缓存极紧凑的潜在向量 $c_t^{KV}$（以及一小段解耦的 RoPE 位置键 $k_t^R$）。在推理时利用矩阵乘法结合律，将解压缩矩阵吸收到 $W_Q$ 和 $W_O$ 中，在不牺牲多头表达力的前提下将 KV Cache 压缩至常规 GQA 的数分之一。</li>
+</ul>
+<h3 id="5-3-计算与缓存复用：Prefix-Caching-RadixAttention"><a href="#5-3-计算与缓存复用：Prefix-Caching-RadixAttention" class="headerlink" title="5.3 计算与缓存复用：Prefix Caching &#x2F; RadixAttention"></a>5.3 计算与缓存复用：Prefix Caching &#x2F; RadixAttention</h3><p>在多轮对话、长系统提示词（System Prompt）、RAG 共享参考文档与 Agent 循环执行中，大量请求共享完全相同的前缀词元序列。</p>
+<ul>
+<li><strong>Automatic Prefix Caching（APC &#x2F; vLLM）</strong> 与 <strong>RadixAttention（SGLang）</strong> 将已计算过的 KV Blocks 组织成哈希表或基数树（Radix Tree），并按 LRU 策略驻留显存。</li>
+<li>新请求到来时直接复用命中前缀对应的 KV Cache，仅对新增后缀执行 Prefill，可成倍降低首字延迟（TTFT）并节省大量算力。</li>
+</ul>
+<h3 id="5-4-KV-Cache-量化（Quantization）"><a href="#5-4-KV-Cache-量化（Quantization）" class="headerlink" title="5.4 KV Cache 量化（Quantization）"></a>5.4 KV Cache 量化（Quantization）</h3><p>将 KV Cache 从 BF16&#x2F;FP16（16-bit）压缩至 <strong>FP8 &#x2F; INT8（8-bit）</strong> 甚至 <strong>INT4（4-bit）</strong>：</p>
+<ul>
+<li>FP8 &#x2F; INT8 KV Cache 通常即可将显存容量与带宽压力直接减半，且在大多数常规对话与代码任务中精度损失极小；</li>
+<li>但 <strong>Key 向量通常存在明显的通道级离群值（Outlier Channels）</strong>，若使用粗糙的逐张量对称量化容易损伤长上下文“大海捞针（Needle-in-a-Haystack）”检索能力，因此生产中常采用<strong>逐头&#x2F;逐通道&#x2F;分组非对称量化</strong>（如 KIVI、FP8 E4M3 配合动态缩放因子）。</li>
+</ul>
+<h3 id="5-5-驱逐与窗口裁剪（Eviction-Hybrid-Attention）"><a href="#5-5-驱逐与窗口裁剪（Eviction-Hybrid-Attention）" class="headerlink" title="5.5 驱逐与窗口裁剪（Eviction &amp; Hybrid Attention）"></a>5.5 驱逐与窗口裁剪（Eviction &amp; Hybrid Attention）</h3><p>当上下文突破物理显存极限时，可按模型特性采用裁剪或混合结构：</p>
+<ul>
+<li><strong>Sliding Window Attention（SWA）</strong>：模型训练时即规定每层只关注最近 $W$ 个 Token，此时物理 KV Cache 上限恒定为 $O(W)$（环形缓冲区覆盖）；</li>
+<li><strong>Attention Sink &#x2F; StreamingLLM</strong>：发现极少数起始词元（如 BOS）长期吸收大量 Softmax 概率质量，保留“最开头 $k$ 个 Sink Token + 最近 $W$ 个窗口 Token”即可在无微调条件下实现稳定流式生成（代价是丢弃中段精确记忆）；</li>
+<li><strong>混合线性&#x2F;状态空间架构（如 Gated DeltaNet &#x2F; Mamba + Attention 混合模型）</strong>：仅在少数全局注意力层保留完整 KV Cache，其余层维护恒定大小 $O(1)$ 的循环状态，显著摊薄长序列显存斜率。</li>
+</ul>
+<hr>
+<h2 id="六、常见工程陷阱与调优清单"><a href="#六、常见工程陷阱与调优清单" class="headerlink" title="六、常见工程陷阱与调优清单"></a>六、常见工程陷阱与调优清单</h2><table>
+<thead>
+<tr>
+<th align="left">常见问题</th>
+<th align="left">根因分析</th>
+<th align="left">解决策略</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>多轮&#x2F;并发推理吞吐骤降并频繁 OOM</strong></td>
+<td align="left">采用静态最大长度预留，或 <code>torch.cat</code> 产生大量碎片；KV Cache 占满显存触发请求抢占&#x2F;重算（Preemption）</td>
+<td align="left">迁移至 vLLM&#x2F;SGLang 等 PagedAttention 引擎，合理设置 <code>gpu_memory_utilization</code> 与 <code>max_num_batched_tokens</code></td>
+</tr>
+<tr>
+<td align="left"><strong>长上下文开启 KV 量化后召回&#x2F;引用出错</strong></td>
+<td align="left">Key 矩阵的极端离群维度在粗粒度量化中被截断，打乱注意力分布</td>
+<td align="left">优先使用 BF16 或 FP8 per-head&#x2F;per-token 缩放；避免对精确检索任务盲目启用 INT4 KV</td>
+</tr>
+<tr>
+<td align="left"><strong>Prefix Caching 命中率极低</strong></td>
+<td align="left">在 System Prompt 开头插入动态时间戳、随机 UUID、不同顺序的 Tool Schema，破坏前缀逐 Token 一致性</td>
+<td align="left"><strong>静态前缀置顶、动态变量置尾</strong>；对工具列表&#x2F;JSON 键执行确定性字典序序列化</td>
+</tr>
+<tr>
+<td align="left"><strong>Chunked Prefill &#x2F; 自定义实现输出乱码</strong></td>
+<td align="left">因果掩码偏移错误（漏加 <code>start_pos</code>），或对已缓存的历史 $K$ 重复施加了 RoPE</td>
+<td align="left">严格单元测试“一次性 Prefill”与“分块 Prefill + 逐词 Decode”的 Logits 最大误差（应接近数值精度极限）</td>
+</tr>
+<tr>
+<td align="left"><strong>Agent 多步循环 TTFT 居高不下</strong></td>
+<td align="left">每轮 <code>Think–Act–Observe</code> 都向历史追加新消息并修改中间旧消息，导致缓存全部失效</td>
+<td align="left">遵循**只追加（Append-Only）**原则维护轨迹；长工具结果截断或句柄化，避免频繁重算全量上下文</td>
+</tr>
+</tbody></table>
+<div class="note info flat"><p>与 Agent 架构的联动提示：在现代 Agent 系统中，<strong>Prompt &#x2F; Prefix Caching 的命中率直接决定了单位任务的推理成本与延迟</strong>。将固定指令、工具定义和稳定的知识文档放在上下文最前端，且绝不要在历史轮次中随意改动已发出的旧消息文本，是同时提升推理效率与降低 API 账单成本最立竿见影的工程手段。</p>
+</div>
+
+<hr>
+<h2 id="七、总结"><a href="#七、总结" class="headerlink" title="七、总结"></a>七、总结</h2><p><strong>KV Cache</strong> 通过把“重复计算历史前缀”转化为“持久缓存与增量读写”，奠定了现代自回归大模型实时推理的可行性基础；与此同时，它也将系统核心瓶颈从 GPU 算力转移至 <strong>HBM 容量与带宽</strong>。从底层的 <strong>GQA &#x2F; MLA</strong> 架构级压缩，到运行时的 <strong>PagedAttention 分页管理、Prefix Caching 前缀复用、FP8&#x2F;INT8 量化与 Chunked Prefill 调度</strong>，整套 LLM 推理优化体系本质上都在围绕同一个目标演进：<strong>用尽可能少的显存字节与带宽搬运，承载尽可能长的上下文与尽可能高的并发吞吐</strong>。</p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg">TeaTang</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg/cca6a32c597e/">https://blog.tbf1211.xx.kg/cca6a32c597e/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://blog.tbf1211.xx.kg" target="_blank">1024 维度</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/AI/">AI</a><a class="post-meta__tags" href="/tags/LLM/">LLM</a><a class="post-meta__tags" href="/tags/2026/">2026</a></div><div class="post-share"><div class="social-share" data-image="/img/cover/default_cover-05.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/55e7b645c2cc/" title="etcd 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-06.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">etcd 详解</div></div><div class="info-2"><div class="info-item-1"> etcd (发音 et-see-dee) 是一个开源的、分布式、强一致性的键值存储系统，旨在可靠地存储分布式系统所需的关键信息。它的名称来源于 Unix 的 /etc 目录（用于存放配置文件）和 distributed system（分布式系统）的结合，寓意着它是分布式系统的配置中心。etcd 最著名的应用是作为 Kubernetes 的主要数据存储，用于管理所有集群的状态数据、配置数据和元数据。  核心思想：  分布式键值存储：以键值对的形式存储数据，轻量且高效。 强一致性：基于 Raft 共识算法，确保集群中所有节点数据的高度一致性。 高可用性：设计为无单点故障，能够优雅地容忍硬件故障和网络分区。 Watch 机制：提供订阅机制，允许客户端监听键的变化，实现事件驱动的分布式协调。     一、为什么需要 etcd？在构建和运行分布式系统时，存在一些固有的挑战，etcd正是为了解决这些问题而生：  分布式一致性：在多节点环境中，如何确保所有节点对某个共享状态的视图是最终一致且正确的？在没有强一致性保障的情况下，节点间的状态不同步可能导致系统行为异常，甚至数据损坏。 服务发现：...</div></div></div></a><a class="pagination-related" href="/f925b5f67f69/" title="Release-it 工具详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-01.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">Release-it 工具详解</div></div><div class="info-2"><div class="info-item-1"> Release-it 是一个功能强大、高度可配置的命令行工具，旨在简化和自动化软件项目的版本发布过程。它能够处理从版本号提升（根据 Semantic Versioning 规范）、Git 标签创建、项目构建、NPM 包发布，到生成更新日志（Changelog）以及推送到远程仓库等一系列任务。通过自动化这些重复且容易出错的步骤，release-it 大大提高了发布效率和一致性。  核心思想：  自动化发布流程：将版本发布所需的多个步骤（如版本号管理、Git操作、包发布等）整合并自动化。 遵守语义化版本 (SemVer)：严格遵循 MAJOR.MINOR.PATCH 规范，确保版本号的正确性。 高度可配置和可扩展：通过配置文件和插件机制，适应各种项目和发布策略。 减少人为错误：将重复任务交给工具处理，降低手动操作引入的风险。 集成 CI&#x2F;CD：完美融入持续集成&#x2F;持续部署工作流，实现全自动发布。     一、为什么需要 Release-it？软件项目的版本发布通常涉及一系列繁琐且精确的步骤：  确定下一个版本号：根据上一次发布以来的变更，确定是发布 MAJOR、M...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/ce4077971aa6/" title="近似最近邻 (ANN) 算法详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-06.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-05-30</div><div class="info-item-2">近似最近邻 (ANN) 算法详解</div></div><div class="info-2"><div class="info-item-1"> 近似最近邻 (Approximate Nearest Neighbor, ANN) 算法是一类旨在高效解决高维空间中“最近邻搜索”问题的计算方法。与精确最近邻 (Exact Nearest Neighbor, kNN) 搜索不同，ANN 算法通过牺牲少量的搜索精度（即不保证找到的 K 个邻居是严格意义上最接近的），来换取搜索速度和内存效率的显著提升。它们在高维数据、大规模数据集和实时应用中扮演着核心角色。  核心思想：在保证可接受的搜索精度前提下，大幅减少在高维空间中查找最近邻的计算量，克服“维数灾难”带来的性能瓶颈。   一、为什么需要 ANN？精确最近邻 (kNN) 的局限性在人工智能和数据科学领域，我们经常需要在一个大型数据集中找到与给定查询点最相似的 K 个数据点。例如：  在推荐系统中，找到与用户购买历史最相似的其他用户或商品。 在图像搜索中，找到与查询图像视觉内容最相似的其他图像。 在语义搜索中，找到与查询文本含义最接近的文档。  这些场景的核心是最近邻搜索。 1.1 精确最近邻 (Exact Nearest Neighbor, kNN) 搜索传统的精确 kNN 搜...</div></div></div></a><a class="pagination-related" href="/6eff21dcb903/" title="乘积量化 (Product Quantization, PQ) 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-16.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-06-08</div><div class="info-item-2">乘积量化 (Product Quantization, PQ) 详解</div></div><div class="info-2"><div class="info-item-1"> 乘积量化 (Product Quantization, PQ) 是一种高效的向量压缩和近似最近邻 (Approximate Nearest Neighbor, ANN) 搜索技术。它通过将高维向量分解为多个低维子向量，并对每个子向量独立进行矢量量化（即聚类），从而显著降低存储成本并加速距离计算。PQ 常与其他 ANN 算法（如 IVF）结合使用，以进一步提升大规模向量搜索系统的性能。  核心思想：将高维向量拆分为多个子向量，对每个子向量进行独立聚类，用聚类中心（码字）的索引来表示原始向量的子向量，从而达到高倍率压缩和加速距离计算的目的。   一、为什么需要乘积量化？高维向量的挑战在现代人工智能应用中，数据通常以高维向量的形式表示（例如，词嵌入、图像特征、用户行为嵌入等）。这些高维向量带来了一系列挑战：  存储成本高昂：一个 $D$ 维的浮点向量需要 $D \times 4$ 字节的存储空间。当数据集包含数百万甚至数十亿个向量时，总存储量将非常庞大，无法全部载入内存，也增加了磁盘 I&#x2F;O 成本。 距离计算缓慢：计算两个 $D$ 维向量之间的距离需要 $O(D)$ 次浮点...</div></div></div></a><a class="pagination-related" href="/03a68c17a565/" title="Agent 核心执行闭环详解：Think、Act、Observe 与 Answer"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-01.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-02-11</div><div class="info-item-2">Agent 核心执行闭环详解：Think、Act、Observe 与 Answer</div></div><div class="info-2"><div class="info-item-1"> Think–Act–Observe–Answer（思考—行动—观察—回答） 是现代大语言模型智能体（LLM Agent）最核心的单智能体运行时执行闭环。它将原本无状态、单次前向推理的 LLM，嵌入由宿主程序（Agent Harness &#x2F; Runtime）驱动的迭代循环中，使其能够感知目标缺口、调用外部工具作用于真实环境、吸收反馈并动态修正决策，最终收敛至有证据支撑的答复。  关键认知边界：LLM 本身永远不会“执行”任何外部操作。 LLM 唯一能做的事是依据当前上下文生成文本或结构化的调用意图（Tokens）；真正驱动状态流转、工具调度、权限校验、异常捕获与终止控制的是外部的 Agent 运行时循环。   一、核心概念与形式化执行模型1.1 阶段定义与基础术语在深入各阶段细节前，先明确构成完整闭环的六个基本概念：  Think（思考）：基于用户目标与历史交互轨迹进行状态评估、任务拆解与下一步策略决策，判定是继续调用工具还是终止循环并作答。 Act（行动）：由模型生成符合 Schema 约束的行动指令（Action Emission），并交由运行时在真实或沙盒环境中执...</div></div></div></a><a class="pagination-related" href="/2bb96106e182/" title="HNSW (Hierarchical Navigable Small Worlds) 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-03.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-05-30</div><div class="info-item-2">HNSW (Hierarchical Navigable Small Worlds) 详解</div></div><div class="info-2"><div class="info-item-1"> Hierarchical Navigable Small Worlds (HNSW) 是一种高效的近似最近邻 (Approximate Nearest Neighbor, ANN) 搜索算法。它通过构建一个多层图结构来在多维空间中快速查找与查询点最相似的数据点。HNSW 结合了分层结构（hierarchical）和跳表（skip-list）的思想，旨在克服高维空间中精确最近邻搜索的“维数灾难”问题，同时保持较高的搜索精度和查询速度。  核心思想：将高维向量空间中的搜索问题转化为在多层图结构上的路径导航问题，通过“粗粒度”的顶层快速定位到大致区域，再通过“细粒度”的底层精确搜索局部最近邻。   一、为什么需要 HNSW？ANN 算法的背景在向量数据库中，核心任务是在一个包含数百万甚至数十亿高维向量的数据集中，找到与给定查询向量最相似的 $K$ 个向量（即 K-Nearest Neighbors, K-NN）。 传统的精确 K-NN 搜索方法，如通过计算查询向量与所有存储向量的欧氏距离或余弦相似度进行全量扫描，其时间复杂度为 $O(N \cdot D)$，其中 $N$ 是向量总数，...</div></div></div></a><a class="pagination-related" href="/f81cd5f03afb/" title="Multi-Agent 系统详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-14.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-03-14</div><div class="info-item-2">Multi-Agent 系统详解</div></div><div class="info-2"><div class="info-item-1"> Multi-Agent 系统 (Multi-Agent System, MAS) 是人工智能领域的一种范式，它由多个相互交互的智能体 (Agent) 组成，旨在共同解决单个智能体难以独立完成的复杂问题。在大型语言模型 (LLMs) 的背景下，Multi-Agent 系统通常指的是将多个基于 LLM 的智能体通过定义明确的角色、通信协议和协调机制连接起来，使它们能够分工协作、互相提问、信息共享、甚至进行竞争，最终实现一个更宏大的目标。这种模式模仿了人类团队协作或社会组织的运作方式，显著提升了 LLM 处理复杂、多方面任务的能力，突破了单一 LLM 在知识广度、推理深度、任务并行化和决策鲁棒性方面的局限。  核心思想：  分工与协作：将复杂任务分解为多个子任务，由不同角色和专长的 Agent 并行或顺序处理。 专门化：每个 Agent 扮演特定角色，具备特定能力（如知识、工具使用），避免单一 LLM 的“认知超载”。 通信与协调：Agent 之间通过消息传递进行信息共享、请求帮助或结果汇总。 突破能力边界：通过群体智能解决超越任何单个 Agent 能力范围的问题。 模拟社会交互：借...</div></div></div></a><a class="pagination-related" href="/37c346f8c5a7/" title="IVF (倒排文件) 索引详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-15.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-06-04</div><div class="info-item-2">IVF (倒排文件) 索引详解</div></div><div class="info-2"><div class="info-item-1"> 倒排文件索引 (Inverted File Index, IVF) 是一种广泛应用于近似最近邻 (Approximate Nearest Neighbor, ANN) 搜索的算法。它通过对高维向量空间进行分区 (Partitioning) 和构建倒排列表 (Inverted Lists)，将大规模的最近邻搜索问题分解为更小、更易于管理的问题，从而显著提高查询速度和效率。IVF 是许多主流向量数据库（如 Faiss、Milvus 中的部分索引类型）的基础。  核心思想：将整个向量数据集划分为多个簇（分区），然后只在与查询向量最相关的少数几个簇中进行局部搜索，以牺牲少量精度换取查询效率的巨大提升。   一、为什么需要 IVF？分区策略的重要性在处理海量高维向量数据时，精确最近邻 (Exact Nearest Neighbor) 搜索的计算成本过高，效率低下。例如，线性扫描需要计算查询向量与所有数据库向量的距离。为了加速这一过程，核心思想是避免与所有向量计算距离，而是通过某种机制，快速定位到可能包含最近邻的少量区域。 IVF 正是基于这种分区策略而设计的。它将复杂的全局搜索问题转化为...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">TeaTang</div><div class="author-info-description"></div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">751</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">275</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/teatang"><i class="fab fa-github"></i><span>GitHub主页</span></a><div class="card-info-social-icons"><a class="social-icon" href="mailto:tea.tang1211@gmail.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">网站更多功能即将上线，敬请期待！</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E6%A0%B8%E5%BF%83%E6%A6%82%E5%BF%B5%E4%B8%8E%E9%97%AE%E9%A2%98%E8%83%8C%E6%99%AF"><span class="toc-text">一、核心概念与问题背景</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-1-%E5%85%B3%E9%94%AE%E6%A6%82%E5%BF%B5%E5%AE%9A%E4%B9%89"><span class="toc-text">1.1 关键概念定义</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-2-%E4%B8%BA%E4%BB%80%E4%B9%88%E5%8F%AF%E4%BB%A5%E7%BC%93%E5%AD%98-K-%E3%80%81-V-%EF%BC%8C%E8%80%8C%E4%B8%8D%E9%9C%80%E8%A6%81%E7%BC%93%E5%AD%98-Q-%EF%BC%9F"><span class="toc-text">1.2 为什么可以缓存 $K$、$V$，而不需要缓存 $Q$？</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81KV-Cache-%E8%BF%90%E8%A1%8C%E6%9C%BA%E5%88%B6%E4%B8%8E-Prefill-Decode-%E6%B5%81%E7%A8%8B"><span class="toc-text">二、KV Cache 运行机制与 Prefill &#x2F; Decode 流程</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E6%98%BE%E5%AD%98%E5%8D%A0%E7%94%A8%E5%85%AC%E5%BC%8F%E4%B8%8E%E7%A1%AC%E4%BB%B6%E5%B8%A6%E5%AE%BD%E7%93%B6%E9%A2%88"><span class="toc-text">三、显存占用公式与硬件带宽瓶颈</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-KV-Cache-%E6%98%BE%E5%AD%98%E8%AE%A1%E7%AE%97%E5%85%AC%E5%BC%8F"><span class="toc-text">3.1 KV Cache 显存计算公式</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-%E4%B8%BB%E6%B5%81%E6%A8%A1%E5%9E%8B%E5%AE%9E%E7%AE%97%E5%AF%B9%E7%85%A7%EF%BC%88BF16%EF%BC%8C-b-2-%EF%BC%89"><span class="toc-text">3.2 主流模型实算对照（BF16，$b &#x3D; 2$）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-3-%E4%B8%BA%E4%BB%80%E4%B9%88-Decode-%E9%98%B6%E6%AE%B5%E5%8F%97%E5%88%B6%E4%BA%8E%E6%98%BE%E5%AD%98%E5%B8%A6%E5%AE%BD%EF%BC%9F"><span class="toc-text">3.3 为什么 Decode 阶段受制于显存带宽？</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81PyTorch-%E6%9C%80%E5%B0%8F-KV-Cache-%E5%AE%9E%E7%8E%B0%EF%BC%88%E9%A2%84%E5%88%86%E9%85%8D%E7%BC%93%E5%86%B2%E5%8C%BA-GQA%EF%BC%89"><span class="toc-text">四、PyTorch 最小 KV Cache 实现（预分配缓冲区 + GQA）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E7%94%9F%E4%BA%A7%E7%BA%A7-KV-Cache-%E4%BC%98%E5%8C%96%E6%8A%80%E6%9C%AF%E5%85%A8%E6%99%AF"><span class="toc-text">五、生产级 KV Cache 优化技术全景</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-%E6%98%BE%E5%AD%98%E7%AE%A1%E7%90%86%E9%9D%A9%E5%91%BD%EF%BC%9APagedAttention"><span class="toc-text">5.1 显存管理革命：PagedAttention</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-%E6%9E%B6%E6%9E%84%E7%BA%A7%E5%8E%8B%E7%BC%A9%EF%BC%9AGQA%E3%80%81MQA-%E4%B8%8E-MLA"><span class="toc-text">5.2 架构级压缩：GQA、MQA 与 MLA</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-%E8%AE%A1%E7%AE%97%E4%B8%8E%E7%BC%93%E5%AD%98%E5%A4%8D%E7%94%A8%EF%BC%9APrefix-Caching-RadixAttention"><span class="toc-text">5.3 计算与缓存复用：Prefix Caching &#x2F; RadixAttention</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-4-KV-Cache-%E9%87%8F%E5%8C%96%EF%BC%88Quantization%EF%BC%89"><span class="toc-text">5.4 KV Cache 量化（Quantization）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-5-%E9%A9%B1%E9%80%90%E4%B8%8E%E7%AA%97%E5%8F%A3%E8%A3%81%E5%89%AA%EF%BC%88Eviction-Hybrid-Attention%EF%BC%89"><span class="toc-text">5.5 驱逐与窗口裁剪（Eviction &amp; Hybrid Attention）</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%B8%B8%E8%A7%81%E5%B7%A5%E7%A8%8B%E9%99%B7%E9%98%B1%E4%B8%8E%E8%B0%83%E4%BC%98%E6%B8%85%E5%8D%95"><span class="toc-text">六、常见工程陷阱与调优清单</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">七、总结</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-15.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"/></a><div class="content"><a class="title" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景">黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景</a><time datetime="2026-11-19T22:24:00.000Z" title="发表于 2026-11-20 06:24:00">2026-11-20</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-01.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Rust GPUI 架构解析与高性能原生 GUI 研发指南"/></a><div class="content"><a class="title" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南">Rust GPUI 架构解析与高性能原生 GUI 研发指南</a><time datetime="2026-10-27T22:24:00.000Z" title="发表于 2026-10-28 06:24:00">2026-10-28</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-13.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"/></a><div class="content"><a class="title" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入">Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入</a><time datetime="2026-10-25T22:24:00.000Z" title="发表于 2026-10-26 06:24:00">2026-10-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-11.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark SQL 核心原理解析与实战操作指南"/></a><div class="content"><a class="title" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南">Apache Spark SQL 核心原理解析与实战操作指南</a><time datetime="2026-10-23T22:24:00.000Z" title="发表于 2026-10-24 06:24:00">2026-10-24</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-12.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark (Scala) 核心接口与算子深度解析"/></a><div class="content"><a class="title" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析">Apache Spark (Scala) 核心接口与算子深度解析</a><time datetime="2026-10-21T22:24:00.000Z" title="发表于 2026-10-22 06:24:00">2026-10-22</time></div></div></div></div></div></div></main><footer id="footer" style="background-image: url(/img/cover/default_cover-05.jpg);"><div class="footer-flex"><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">我的轨迹</div><div class="footer-flex-content"><a href="/archives/2023/" target="_blank" title="🆕 2023">🆕 2023</a><a href="/archives/2024/" target="_blank" title="🆒 2024">🆒 2024</a><a href="/archives/2025/" target="_blank" title="👨‍👩‍👦 2025">👨‍👩‍👦 2025</a><a href="/archives/2026/" target="_blank" title="🆙 2026">🆙 2026</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">维度</div><div class="footer-flex-content"><a href="/categories/" target="_blank" title="📁 分类">📁 分类</a><a href="/tags/" target="_blank" title="🔖 标签">🔖 标签</a><a href="/categories/" target="_blank" title="📽️ 时间线">📽️ 时间线</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">其他</div><div class="footer-flex-content"><a href="/shuoshuo" target="_blank" title="💬 说说">💬 说说</a></div></div></div></div><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2023 - 2026 By TeaTang</span><span class="framework-info"><span class="footer-separator">|</span><span>框架 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://hexo.io">Hexo</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.7.3"></script><script src="/js/main.js?v=5.7.3"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload@19.1.3/dist/lazyload.iife.min.js"></script><div class="js-pjax"><script>(() => {
+  const changeScriptToMath = article => {
+    article.querySelectorAll('script[type^="math/tex"]').forEach(el => {
+      const display = /mode=display/.test(el.type)
+      const node = document.createElement(display ? 'div' : 'span')
+      node.textContent = display
+        ? `$$${el.textContent}$$`
+        : `$${el.textContent}$`
+      el.parentNode.replaceChild(node, el)
+    })
+  }
+
+  const loadMathjax = () => {
+    const article = document.getElementById('article-container')
+    if (!article || article.querySelector('.hbe-container')) return
+    changeScriptToMath(article)
+
+    if (!window.MathJax) {
+      window.MathJax = {
+        loader: {
+          load: [
+            // Four font extension packages (optional)
+            //- '[tex]/bbm',
+            //- '[tex]/bboldx',
+            //- '[tex]/dsfont',
+            '[tex]/mhchem',
+            'ui/lazy'
+          ],
+          paths: {
+            'mathjax-newcm': '[mathjax]/../@mathjax/mathjax-newcm-font',
+
+            //- // Four font extension packages (optional)
+            //- 'mathjax-bbm-extension': '[mathjax]/../@mathjax/mathjax-bbm-font-extension',
+            //- 'mathjax-bboldx-extension': '[mathjax]/../@mathjax/mathjax-bboldx-font-extension',
+            //- 'mathjax-dsfont-extension': '[mathjax]/../@mathjax/mathjax-dsfont-font-extension',
+            'mathjax-mhchem-extension': '[mathjax]/../@mathjax/mathjax-mhchem-font-extension'
+          }
+        },
+        output: {
+          font: 'mathjax-newcm',
+        },
+        tex: {
+          inlineMath: [['$', '$'], ['\\(', '\\)']],
+          tags: 'none',
+          packages: {
+            '[+]': [
+              'mhchem'
+            ]
+          }
+        },
+        chtml: {
+          scale: 1.1
+        },
+        options: {
+          lazyMargin: '200px',
+          enableMenu: true,
+          menuOptions: {
+            settings: {
+              enrich: false  // Turn off Braille and voice narration text automatic generation
+            }
+          },
+        }
+      }
+
+      const script = document.createElement('script')
+      script.src = 'https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-mml-chtml.min.js'
+      script.id = 'MathJax-script'
+      script.async = true
+      document.head.appendChild(script)
+    } else {
+      MathJax.typesetClear()
+      MathJax.typesetPromise([ article ])
+    }
+  }
+
+  btf.addGlobalFn('encrypt', loadMathjax, 'mathjax')
+  if (window.pjax) loadMathjax()
+  else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadMathjax)
+  else loadMathjax()
+})()</script><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}<\/body><\/html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (false) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@12.4.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (theme in value) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const destroyChart = canvas => {
+    const chart = canvas && window.Chart && Chart.getChart(canvas)
+    if (chart) chart.destroy()
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, destroy its chart and remove it to avoid rendering duplicates
+      if (existingCanvas) {
+        destroyChart(existingCanvas)
+        existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Destroy all charts before navigating away to avoid leaks
+  btf.addGlobalFn('pjaxSendOnce', () => {
+    document.querySelectorAll('.chartjs-wrap canvas').forEach(destroyChart)
+  }, 'chartjs')
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/btf.js"></script><script data-pjax src="/self/wordcloud.js"></script><canvas class="fireworks" mobile="false"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/fireworks.min.js"></script><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-ribbon.min.js" size="40" alpha="0.4" zIndex="1000" mobile="false" data-click="ture"></script><script id="canvas_nest" defer="defer" color="0,200,200" opacity="0.7" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js" defer="defer"></script><script>document.addEventListener('DOMContentLoaded', () => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([data-fancybox])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: false,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => {
+      try {
+        fn()
+      } catch (err) {
+        console.debug('Pjax callback failed:', err)
+      }
+    })
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      if (!item.parentNode) return
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || ''
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    const responseURL = e.request && e.request.responseURL
+    if (e.request && e.request.status === 404) {
+      true
+        ? pjax.loadUrl('/404.html')
+        : responseURL && (window.location.href = responseURL)
+    } else if (responseURL) {
+      window.location.href = responseURL
+    }
+  })
+})</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章" type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.7.3"></script></div></div></body></html>
