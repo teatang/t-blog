@@ -1,0 +1,1164 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>PostgreSQL 常用数据类型详解：底层存储、选型权衡与工程避坑 | 1024 维度</title><meta name="author" content="TeaTang"><meta name="copyright" content="TeaTang"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="PostgreSQL 数据类型系统是一套高度可扩展的强类型体系：每种类型不仅定义了数据的合法值域、运算语义与输入输出格式，还直接决定行记录在磁盘页（8 KiB Page）中的字节布局、内存对齐（Alignment）、索引支持（B-tree &#x2F; GIN &#x2F; GiST）与 TOAST 压缩策略。合理的类型选型同时影响数据正确性、存储密度与查询吞吐。  核心认知：PostgreSQ">
+<meta property="og:type" content="article">
+<meta property="og:title" content="PostgreSQL 常用数据类型详解：底层存储、选型权衡与工程避坑">
+<meta property="og:url" content="https://blog.tbf1211.xx.kg/1a4448ff69c2/index.html">
+<meta property="og:site_name" content="1024 维度">
+<meta property="og:description" content="PostgreSQL 数据类型系统是一套高度可扩展的强类型体系：每种类型不仅定义了数据的合法值域、运算语义与输入输出格式，还直接决定行记录在磁盘页（8 KiB Page）中的字节布局、内存对齐（Alignment）、索引支持（B-tree &#x2F; GIN &#x2F; GiST）与 TOAST 压缩策略。合理的类型选型同时影响数据正确性、存储密度与查询吞吐。  核心认知：PostgreSQ">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-05.jpg">
+<meta property="article:published_time" content="2025-04-07T22:24:00.000Z">
+<meta property="article:modified_time" content="2026-12-30T15:53:32.222Z">
+<meta property="article:author" content="TeaTang">
+<meta property="article:tag" content="数据库">
+<meta property="article:tag" content="2025">
+<meta property="article:tag" content="PostgreSQL">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-05.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "PostgreSQL 常用数据类型详解：底层存储、选型权衡与工程避坑",
+  "url": "https://blog.tbf1211.xx.kg/1a4448ff69c2/",
+  "image": "https://blog.tbf1211.xx.kg/img/cover/default_cover-05.jpg",
+  "datePublished": "2025-04-07T22:24:00.000Z",
+  "dateModified": "2026-12-30T15:53:32.222Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "TeaTang",
+      "url": "https://blog.tbf1211.xx.kg"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon-1.ico"><link rel="canonical" href="https://blog.tbf1211.xx.kg/1a4448ff69c2/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//fonts.googleapis.com" crossorigin=""/><meta name="google-site-verification" content="NdIUXAOVyGnnBhcrip0ksCawbdAzT0hlBZDE9u4jx6k"/><meta name="msvalidate.01" content="567E47D75E8DCF1282B9623AD914701E"/><meta name="baidu-site-verification" content="code-pE5rnuxcfD"/><link rel="stylesheet" href="/css/index.css?v=5.7.3"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const hour = new Date().getHours()
+          const start = 6
+          const end = 7
+          const isNight =
+            start < end
+                ? hour < start || hour >= end
+                : hour >= start || hour < end
+          if (theme === undefined) isNight ? activateDarkMode() : activateLightMode()
+          else theme === 'light' ? activateLightMode() : activateDarkMode()
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Titillium+Web&amp;display=swap" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":false,"top_n_per_article":1,"unescape":false,"pagination":{"enable":true,"hitsPerPage":8},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":400,"highlightFullpage":true,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: true,
+    post: true
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: {"limitCount":150,"languages":{"author":"作者: TeaTang","link":"链接: ","source":"来源: 1024 维度","info":"著作权归作者所有。商业转载请联系作者获得授权，非商业转载请注明出处。"}},
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.1/dist/infinitegrid.min.js',
+    buttonText: '加载更多',
+    errorText: '画廊加载失败'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: true,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'PostgreSQL 常用数据类型详解：底层存储、选型权衡与工程避坑',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="preconnect" href="https://jsd.012700.xyz"><link href="/self/btf.css" rel="stylesheet"><meta name="generator" content="Hexo 7.3.0"><link rel="alternate" href="/atom.xml" title="1024 维度" type="application/atom+xml">
+</head><body><script>window.__TAG_DATA__={"2023":198,"2024":195,"2025":238,"2026":115,"Git":11,"DHCP":1,"对称加密":3,"Pydantic":1,"Vue":11,"RTSP":1,"AEAD":1,"GUI":1,"测试":8,"CN2":1,"Electron":1,"Serverless":14,"ETH":4,"BaaS":1,"闭包":4,"CI/CD":20,"AS4837/AS9929":1,"Axios":1,"跨域":1,"包管理":8,"UUID":2,"开发框架":1,"P2P":1,"Godot":3,"C/C++":2,"Lean":1,"HTTPS":2,"JVM":2,"WebGL":4,"FRP":1,"并发编程":14,"GitHub":3,"计算机视觉":8,"数学":4,"内存泄漏":4,"Beautiful Soup":1,"PostCSS":1,"编程范式":14,"疫苗":3,"微服务":3,"Web技术":17,"Gateway":1,"加密算法":12,"Unicode":2,"符号语法":4,"Telegram":1,"REALITY":1,"SQL":1,"数据处理":2,"大数据":1,"Requests":1,"反盗版":1,"MySQL":4,"TresJS":1,"哈希算法":3,"几何":2,"项目构建":31,"英语学习":18,"SOCKS5":1,"Lint":4,"ORM":7,"STUN":1,"DNS":1,"网络爬虫":2,"指针":1,"NAT":1,"限流算法":1,"传统医学":2,"容器技术":5,"桌面开发":3,"XPath":1,"LangChain":12,"Golang":83,"NIO":3,"协程":1,"Sass":1,"编程语法":24,"Web":7,"RAID":2,"依赖注入":1,"Gin":1,"XML":1,"Java":40,"分布式":1,"身份认证":4,"RAG":6,"区块链":13,"拥塞控制算法":1,"Makefile":3,"HTTP":7,"日志":1,"TLS":5,"HLS":3,"原型链":1,"TCP/IP":1,"Prompt":1,"Server":5,"Vite":2,"开发工具":37,"Docker":11,"HTML":7,"TanStackQuery":1,"帧率":1,"产后知识":12,"虚拟机":3,"NoSQL":1,"性能优化":2,"Promise":6,"消息队列":1,"重放攻击":1,"开源协议":1,"硬件协议":6,"Arduino":3,"GDScript":3,"Flutter":1,"比特币":1,"向量":14,"构图":2,"网络技术":38,"OAuth2.0":1,"Prometheus":4,"React":8,"Rust":25,"计算机网络":130,"JDBC":3,"Cloudflare":3,"命令行":15,"儿童教育":7,"VMess":1,"代码生成":7,"网络编程":1,"游戏开发":5,"非对称加密":1,"世纪难题":1,"WebDAV":1,"名著":6,"Netlify":1,"前端技术":95,"gRPC":1,"网络安全":24,"电影":3,"源码分析":1,"随机数":2,"Linux":26,"Nginx":2,"AI":62,"图像处理":1,"OpenCV":1,"AWS":1,"代码质量":4,"心理学":2,"PHP":8,"Hysteria2":2,"泛型":6,"CMI":1,"macOS":20,"WebSocket":2,"goroutine":16,"GC":5,"Shell":5,"负载均衡":2,"移动开发":5,"Three.js":2,"乐理":11,"Ubuntu":1,"NumPy":2,"Solr":3,"哈希表":3,"单词记忆":18,"音乐":11,"CSS":9,"编程技巧":7,"Less":1,"进程管理":3,"JavaScript":49,"Cron":2,"Windows":9,"Ai":1,"UDP":3,"模板引擎":2,"Hyper-V":2,"科学计算":1,"元编程":3,"Trojan":1,"爬虫":2,"Msfvenom":1,"Markdown":4,"RPC":2,"Pinia":2,"Spring":2,"Next.js":3,"Grafana":3,"循环依赖":2,"LLM":42,"认证":1,"Shadowsocks":1,"程序设计":110,"学习技巧":5,"WebAssembly":1,"艺术":11,"简谱":3,"医学知识":24,"匹配模式":1,"TCP":2,"KCP":1,"编码规范":32,"逆向工程":2,"数据库":7,"ESP32单片机":10,"防火墙":3,"Monorepo":2,"Redis":4,"ANN":5,"SQLite":2,"Loki":2,"Web3.0":13,"Python":49,"Web影音":5,"代理协议":15,"硬件相关":7,"语言版本":6,"函数式编程":5,"PayFi":2,"设计模式":2,"Node.js":10,"游戏技术":1,"WebView":1,"TypeScript":12,"浏览器扩展":1,"现代医学":5,"网络协议":41,"嵌入式系统":32,"异步编程":7,"身份验证":1,"云服务":18,"硬件编程":32,"API":3,"PostgreSQL":5,"ESP-IDF":2,"lxml":1,"算法":9,"信息技术":2,"网络设备":3,"TUIC":1,"数据监控":5,"分布式系统":12,"编码解码":2,"Vercel":4,"Transformer":1,"提示词":1,"WSL2":1,"VLESS":3,"log":1,"数据校验":3,"Pandas":1,"Stylus":1,"HTMX":1,"cache":2,"NAS":6,"文件系统":4,"装饰器":1,"Metasploit":3,"Scala":5,"TailwindCSS":1,"编程规范":2,"Kubernetes":1,"渗透测试":5,"数据结构":18,"电子元件":6,"去中心化":13,"中间件":10};</script><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">752</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">275</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg fixed" id="page-header" style="background-image: url(/img/cover/default_cover-05.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">1024 维度</span></a><a class="nav-page-title" href="/"><span class="site-name">PostgreSQL 常用数据类型详解：底层存储、选型权衡与工程避坑</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">PostgreSQL 常用数据类型详解：底层存储、选型权衡与工程避坑</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2025-04-07T22:24:00.000Z" title="发表于 2025-04-08 06:24:00">2025-04-08</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E4%B8%AD%E9%97%B4%E4%BB%B6/">中间件</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E4%B8%AD%E9%97%B4%E4%BB%B6/PostgreSQL/">PostgreSQL</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">4431</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>18 分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p><strong>PostgreSQL 数据类型系统</strong>是一套高度可扩展的强类型体系：每种类型不仅定义了数据的合法值域、运算语义与输入输出格式，还直接决定行记录在磁盘页（8 KiB Page）中的<strong>字节布局、内存对齐（Alignment）、索引支持（B-tree &#x2F; GIN &#x2F; GiST）与 TOAST 压缩策略</strong>。合理的类型选型同时影响数据正确性、存储密度与查询吞吐。</p>
+</blockquote>
+<div class="note info flat"><p>核心认知：<strong>PostgreSQL 中的数据类型并非简单的“列标签”。</strong> 例如 <code>timestamptz</code> 内部并不存储时区、<code>varchar(n)</code> 与 <code>text</code> 底层共享完全相同的存储引擎、<code>jsonb</code> 与 <code>json</code> 的性能差异源自写入期解析与索引能力。理解底层表示是避免数据库隐性 Bug 与性能瓶颈的前提。</p>
+</div>
+<hr>
+<h2 id="一、核心概念与底层存储机制"><a href="#一、核心概念与底层存储机制" class="headerlink" title="一、核心概念与底层存储机制"></a>一、核心概念与底层存储机制</h2><h3 id="1-1-关键概念定义"><a href="#1-1-关键概念定义" class="headerlink" title="1.1 关键概念定义"></a>1.1 关键概念定义</h3><ul>
+<li><strong>定长类型与变长类型（Fixed-Length vs. <code>varlena</code>）</strong>：<code>integer</code>、<code>bigint</code>、<code>boolean</code>、<code>uuid</code> 等属于定长类型，在元组（Tuple）中占据固定字节数；<code>text</code>、<code>varchar</code>、<code>jsonb</code>、<code>bytea</code>、<code>numeric</code>、数组等属于变长类型（Variable Length Array，简称 <strong><code>varlena</code></strong>）。对于数据体不超过 $126\text{ Bytes}$ 的短 <code>varlena</code> 值（未压缩且内联），PostgreSQL 使用 $1\text{ Byte}$ 短头部；超过该长度则使用 $4\text{ Bytes}$ 头部。</li>
+<li><strong>对齐与填充（Alignment &amp; Padding）</strong>：为了符合 CPU 高效访存要求，PostgreSQL 对每个字段定义了 <code>typalign</code> 对齐边界（<code>1</code>、<code>2</code>、<code>4</code> 或 <code>8</code> Bytes）。若前序字段结束偏移不满足后序字段的对齐要求，引擎会在字段间插入无意义的<strong>填充字节（Padding）</strong>，且整行元组最终会向平台 <code>MAXALIGN</code>（64 位系统通常为 $8\text{ Bytes}$）对齐。</li>
+<li><strong>TOAST（The Oversized-Attribute Storage Technique）</strong>：PostgreSQL 默认数据页大小为 $8\text{ KiB}$，禁止单行元组跨页存储。当元组大小超过阈值 <code>TOAST_TUPLE_THRESHOLD</code>（约 $2\text{ KiB}$，即数据页的四分之一）时，引擎会自动触发 TOAST 机制，对支持变长存储的字段执行压缩和&#x2F;或**行外存储（Out-of-Line）**至独立的 TOAST 表。</li>
+</ul>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+    T[&quot;行元组大小 &gt; ~2 KiB ?&quot;] --&gt;|&quot;否&quot;| Inline[&quot;直接内联存储于主表堆页&lt;br&#x2F;&gt;(Heap Page)&quot;]
+    T --&gt;|&quot;是&quot;| Strat{&quot;字段 TOAST 策略&quot;}
+    Strat --&gt;|&quot;EXTENDED (默认:&lt;br&#x2F;&gt;text&#x2F;jsonb&#x2F;bytea)&quot;| Ext[&quot;1. 尝试压缩 (pglz&#x2F;lz4)&lt;br&#x2F;&gt;2. 仍超限则切片存至 TOAST 表&quot;]
+    Strat --&gt;|&quot;EXTERNAL&quot;| Extl[&quot;不压缩，直接切片&lt;br&#x2F;&gt;存至 TOAST 表 (适合已压缩二进制)&quot;]
+    Strat --&gt;|&quot;MAIN&quot;| Main[&quot;尝试压缩，尽量保留内联&lt;br&#x2F;&gt;(最后手段才行外存储)&quot;]
+    Strat --&gt;|&quot;PLAIN&quot;| Plain[&quot;禁止压缩与行外存储&lt;br&#x2F;&gt;(仅限小定长类型)&quot;]
+  </pre></div>
+
+<h3 id="1-2-列顺序对齐对行大小的真实影响"><a href="#1-2-列顺序对齐对行大小的真实影响" class="headerlink" title="1.2 列顺序对齐对行大小的真实影响"></a>1.2 列顺序对齐对行大小的真实影响</h3><p>在 64 位平台上，行元组头部（<code>HeapTupleHeader</code>）固定占 $24\text{ Bytes}$。对比包含完全相同字段的两种建表顺序：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 顺序不佳：字段间触发大量对齐填充</span></span><br><span class="line"><span class="keyword">CREATE TABLE</span> bad_order (</span><br><span class="line">    is_active <span class="type">boolean</span>,   <span class="comment">-- 1B (偏移 0)，后续插入 7B padding</span></span><br><span class="line">    user_id   <span class="type">bigint</span>,    <span class="comment">-- 8B (偏移 8..15)</span></span><br><span class="line">    is_admin  <span class="type">boolean</span>,   <span class="comment">-- 1B (偏移 16)，后续插入 3B padding</span></span><br><span class="line">    score     <span class="type">integer</span>    <span class="comment">-- 4B (偏移 20..23)</span></span><br><span class="line">);</span><br><span class="line"><span class="comment">-- 总行大小 = 24 (header) + 24 (data+padding) = 48 Bytes</span></span><br><span class="line"></span><br><span class="line"><span class="comment">-- 推荐顺序：按对齐边界从大到小排列 (8B -&gt; 4B -&gt; 2B -&gt; 1B)</span></span><br><span class="line"><span class="keyword">CREATE TABLE</span> good_order (</span><br><span class="line">    user_id   <span class="type">bigint</span>,    <span class="comment">-- 8B (偏移 0..7)</span></span><br><span class="line">    score     <span class="type">integer</span>,   <span class="comment">-- 4B (偏移 8..11)</span></span><br><span class="line">    is_active <span class="type">boolean</span>,   <span class="comment">-- 1B (偏移 12)</span></span><br><span class="line">    is_admin  <span class="type">boolean</span>    <span class="comment">-- 1B (偏移 13)，行尾补 2B MAXALIGN padding</span></span><br><span class="line">);</span><br><span class="line"><span class="comment">-- 总行大小 = 24 (header) + 16 (data+padding) = 40 Bytes</span></span><br></pre></td></tr></table></figure>
+
+<p>仅调整列声明顺序，<strong>每行立省 $8\text{ Bytes}$（行体积缩减 $16.7%$）</strong>；在十亿行大表中可直接节约近 $8\text{ GB}$ 的堆表与 Buffer Pool 内存开销。</p>
+<hr>
+<h2 id="二、数值类型（Numeric-Types）"><a href="#二、数值类型（Numeric-Types）" class="headerlink" title="二、数值类型（Numeric Types）"></a>二、数值类型（Numeric Types）</h2><h3 id="2-1-常用数值类型对照"><a href="#2-1-常用数值类型对照" class="headerlink" title="2.1 常用数值类型对照"></a>2.1 常用数值类型对照</h3><table>
+<thead>
+<tr>
+<th align="left">类型名（别名）</th>
+<th align="left">存储大小</th>
+<th align="left">取值范围 &#x2F; 精度</th>
+<th align="center">精确性</th>
+<th align="left">典型适用场景</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><code>smallint</code> (<code>int2</code>)</td>
+<td align="left">$2\text{ B}$</td>
+<td align="left">$-32768 \sim +32767$</td>
+<td align="center">精确</td>
+<td align="left">状态码、小范围枚举计数、年份</td>
+</tr>
+<tr>
+<td align="left"><code>integer</code> (<code>int</code> &#x2F; <code>int4</code>)</td>
+<td align="left">$4\text{ B}$</td>
+<td align="left">$-2147483648 \sim +2147483647$（约 $\pm 2.1 \times 10^9$）</td>
+<td align="center">精确</td>
+<td align="left">常规业务计数字段、中小表主键</td>
+</tr>
+<tr>
+<td align="left"><code>bigint</code> (<code>int8</code>)</td>
+<td align="left">$8\text{ B}$</td>
+<td align="left">$-2^{63} \sim 2^{63}-1$（约 $\pm 9.2 \times 10^{18}$）</td>
+<td align="center">精确</td>
+<td align="left"><strong>默认推荐主键</strong>、大表 ID、订单&#x2F;流水号</td>
+</tr>
+<tr>
+<td align="left"><code>numeric(p, s)</code> (<code>decimal</code>)</td>
+<td align="left">变长</td>
+<td align="left">最多小数点前 $131072$ 位、后 $16383$ 位</td>
+<td align="center"><strong>绝对精确</strong></td>
+<td align="left">金额、税率、财务账务、精确计量</td>
+</tr>
+<tr>
+<td align="left"><code>real</code> (<code>float4</code>)</td>
+<td align="left">$4\text{ B}$</td>
+<td align="left">约 $6$ 位十进制有效数字（IEEE 754）</td>
+<td align="center">近似浮点</td>
+<td align="left">传感器采样、图形&#x2F;近似统计值</td>
+</tr>
+<tr>
+<td align="left"><code>double precision</code> (<code>float8</code>)</td>
+<td align="left">$8\text{ B}$</td>
+<td align="left">约 $15$ 位十进制有效数字（IEEE 754）</td>
+<td align="center">近似浮点</td>
+<td align="left">科学计算、地理坐标、机器学习特征</td>
+</tr>
+</tbody></table>
+<p><code>numeric</code> 内部以 $10000$ 为进制（<code>NBASE = 10000</code>）按每 4 位十进制数字一组存储为 <code>int16</code>，其字节开销估算为：</p>
+<p>$$\text{Size}_{\text{numeric}} \approx 2 \times \left\lceil \frac{d}{4} \right\rceil + (3 \sim 8)\text{ Bytes}$$</p>
+<p>其中 $d$ 为有效十进制位数。因此 <code>numeric</code> 的计算速度与存储紧凑度均明显弱于硬件原生支持的 <code>bigint</code> 与 <code>double precision</code>，<strong>不应在不需要十进制精确性的场景滥用 <code>numeric</code></strong>。</p>
+<h3 id="2-2-三个关键工程原则"><a href="#2-2-三个关键工程原则" class="headerlink" title="2.2 三个关键工程原则"></a>2.2 三个关键工程原则</h3><ol>
+<li><strong>严禁使用浮点数或 <code>money</code> 存储金额</strong>：<code>real</code> &#x2F; <code>double precision</code> 无法精确表示 <code>0.1</code>、<code>0.2</code> 等十进制小数，累加会产生舍入漂移；而 PostgreSQL 内置的 <code>money</code> 类型依赖数据库 <code>lc_monetary</code> 本地化区域设置，跨区域迁移或修改环境极易导致货币单位错乱。<strong>财务字段应统一使用 <code>numeric(p, s)</code> 或以最小货币单位（如“分”）存储的 <code>bigint</code>。</strong></li>
+<li><strong>用 SQL 标准 <code>IDENTITY</code> 替代 <code>serial</code> &#x2F; <code>bigserial</code></strong>：<code>serial</code> 并非真正的数据类型，而是自动创建 <code>sequence</code> 与 <code>DEFAULT nextval(...)</code> 的语法糖，在权限管理、表结构复制和误手工插入覆盖上存在隐患。PostgreSQL 10+ 推荐使用 <code>GENERATED ... AS IDENTITY</code>：<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE TABLE</span> orders (</span><br><span class="line">    id         <span class="type">bigint</span> GENERATED ALWAYS <span class="keyword">AS</span> <span class="keyword">IDENTITY</span> <span class="keyword">PRIMARY KEY</span>,</span><br><span class="line">    amount     <span class="type">numeric</span>(<span class="number">18</span>, <span class="number">2</span>) <span class="keyword">NOT NULL</span> <span class="keyword">CHECK</span> (amount <span class="operator">&gt;=</span> <span class="number">0</span>),</span><br><span class="line">    quantity   <span class="type">integer</span> <span class="keyword">NOT NULL</span> <span class="keyword">CHECK</span> (quantity <span class="operator">&gt;</span> <span class="number">0</span>)</span><br><span class="line">);</span><br></pre></td></tr></table></figure></li>
+<li><strong>主键默认优先 <code>bigint</code> 而非 <code>integer</code></strong>：高写入业务或频繁回滚&#x2F;删除的表容易耗尽 $2.1 \times 10^9$ 的 <code>integer</code> 上限，线上将 <code>int4</code> 主键升级为 <code>int8</code> 需要重写全表与所有外键索引，迁移代价高昂。</li>
+</ol>
+<hr>
+<h2 id="三、字符与布尔类型（Character-Boolean-Types）"><a href="#三、字符与布尔类型（Character-Boolean-Types）" class="headerlink" title="三、字符与布尔类型（Character &amp; Boolean Types）"></a>三、字符与布尔类型（Character &amp; Boolean Types）</h2><h3 id="3-1-char-n-、varchar-n-与-text-的真相"><a href="#3-1-char-n-、varchar-n-与-text-的真相" class="headerlink" title="3.1 char(n)、varchar(n) 与 text 的真相"></a>3.1 <code>char(n)</code>、<code>varchar(n)</code> 与 <code>text</code> 的真相</h3><table>
+<thead>
+<tr>
+<th align="left">类型名</th>
+<th align="left">存储特征</th>
+<th align="left">长度限制语义</th>
+<th align="left">尾部空格行为</th>
+<th align="center">推荐度</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><code>char(n)</code> (<code>character(n)</code>)</td>
+<td align="left"><code>varlena</code>，<strong>右侧补空格至长度 $n$</strong></td>
+<td align="left">最多 $n$ 个字符</td>
+<td align="left">比较时忽略尾部空格，返回可能带填充</td>
+<td align="center">不推荐</td>
+</tr>
+<tr>
+<td align="left"><code>varchar(n)</code></td>
+<td align="left"><code>varlena</code>（1B 或 4B 头 + UTF-8 字节）</td>
+<td align="left">最多 $n$ 个字符（非字节）</td>
+<td align="left">严格保留实际尾部空格</td>
+<td align="center">按需使用</td>
+</tr>
+<tr>
+<td align="left"><code>text</code></td>
+<td align="left"><code>varlena</code>（与 <code>varchar</code> 完全相同）</td>
+<td align="left">单值最大约 $1\text{ GiB}$</td>
+<td align="left">严格保留实际尾部空格</td>
+<td align="center"><strong>优先推荐</strong></td>
+</tr>
+</tbody></table>
+<div class="note info flat"><p><strong>破除常见误区</strong>：</p>
+<ol>
+<li>在 PostgreSQL 底层源码中，<strong><code>text</code>、<code>varchar</code>（无长度）和 <code>varchar(n)</code> 共享完全相同的存储格式与查询性能</strong>；<code>varchar(n)</code> 只是在写入时多做一次字符数检查（并非如某些数据库那样预分配固定宽度或影响索引速度）。</li>
+<li><code>char(n)</code> 不仅<strong>不省空间</strong>，反而因为补空格经常比 <code>varchar(n)</code> 更占磁盘且带来语义陷阱（如多字节 UTF-8 字符按字符数而非字节数填充）。</li>
+<li><strong>需要长度限制时</strong>：也可以采用 <code>text + CHECK (char_length(col) &lt;= 64)</code>。相比 <code>varchar(64)</code>，未来若需放宽或收紧限制，可通过 <code>ALTER TABLE ... ADD CONSTRAINT ... NOT VALID</code> + <code>VALIDATE CONSTRAINT</code> 避免长时间持有排他写锁（尽管单纯<strong>调大</strong> <code>varchar(n)</code> 在 PG 9.2+ 中也只是元数据变更，不重写表）。</li>
+</ol>
+</div>
+
+<h3 id="3-2-布尔类型-boolean"><a href="#3-2-布尔类型-boolean" class="headerlink" title="3.2 布尔类型 boolean"></a>3.2 布尔类型 <code>boolean</code></h3><p><code>boolean</code>（别名 <code>bool</code>）固定占用 <strong>$1\text{ Byte}$</strong>，遵循 SQL 三值逻辑（<code>true</code>、<code>false</code>、<code>NULL</code>）。输入支持 <code>&#39;t&#39;</code>&#x2F;<code>&#39;f&#39;</code>、<code>&#39;true&#39;</code>&#x2F;<code>&#39;false&#39;</code>、<code>&#39;yes&#39;</code>&#x2F;<code>&#39;no&#39;</code>、<code>&#39;1&#39;</code>&#x2F;<code>&#39;0&#39;</code>，但规范 SQL 应统一使用标准关键字 <code>true</code> &#x2F; <code>false</code>。若业务语义不允许“未知状态”，应显式声明 <code>NOT NULL</code>。</p>
+<hr>
+<h2 id="四、日期与时间类型（Date-Time-Types）"><a href="#四、日期与时间类型（Date-Time-Types）" class="headerlink" title="四、日期与时间类型（Date&#x2F;Time Types）"></a>四、日期与时间类型（Date&#x2F;Time Types）</h2><h3 id="4-1-常用时间类型对照"><a href="#4-1-常用时间类型对照" class="headerlink" title="4.1 常用时间类型对照"></a>4.1 常用时间类型对照</h3><table>
+<thead>
+<tr>
+<th align="left">类型名</th>
+<th align="center">存储大小</th>
+<th align="left">包含组件</th>
+<th align="left">分辨率</th>
+<th align="left">时区行为</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><code>date</code></td>
+<td align="center">$4\text{ B}$</td>
+<td align="left">年-月-日</td>
+<td align="left">$1\text{ 天}$</td>
+<td align="left">无时区</td>
+</tr>
+<tr>
+<td align="left"><code>time</code></td>
+<td align="center">$8\text{ B}$</td>
+<td align="left">时:分:秒.微秒</td>
+<td align="left">$1\ \mu\text{s}$</td>
+<td align="left">无时区</td>
+</tr>
+<tr>
+<td align="left"><code>timetz</code></td>
+<td align="center">$12\text{ B}$</td>
+<td align="left">时间 + 时区偏移</td>
+<td align="left">$1\ \mu\text{s}$</td>
+<td align="left"><strong>官方明确不推荐使用</strong></td>
+</tr>
+<tr>
+<td align="left"><code>timestamp</code></td>
+<td align="center">$8\text{ B}$</td>
+<td align="left">日期 + 时间</td>
+<td align="left">$1\ \mu\text{s}$</td>
+<td align="left">忽略时区，原样存取字面值</td>
+</tr>
+<tr>
+<td align="left"><strong><code>timestamptz</code></strong></td>
+<td align="center"><strong>$8\text{ B}$</strong></td>
+<td align="left">日期 + 时间</td>
+<td align="left">$1\ \mu\text{s}$</td>
+<td align="left"><strong>按 UTC 统一归一化存储</strong></td>
+</tr>
+<tr>
+<td align="left"><code>interval</code></td>
+<td align="center">$16\text{ B}$</td>
+<td align="left">月数 + 天数 + 微秒</td>
+<td align="left">$1\ \mu\text{s}$</td>
+<td align="left">独立保存三种单位（适应大小月与 DST）</td>
+</tr>
+</tbody></table>
+<h3 id="4-2-深入理解-timestamptz（核心误区澄清）"><a href="#4-2-深入理解-timestamptz（核心误区澄清）" class="headerlink" title="4.2 深入理解 timestamptz（核心误区澄清）"></a>4.2 深入理解 <code>timestamptz</code>（核心误区澄清）</h3><ul>
+<li><strong><code>timestamptz</code>（<code>timestamp with time zone</code>）并不在磁盘上保存输入时的原始时区标识</strong>！它与 <code>timestamp</code> 一样固定占用 $8\text{ Bytes}$，内部存储自 <code>2000-01-01 00:00:00 UTC</code> 起的微秒偏移量（<code>int64</code>）：<ul>
+<li><strong>写入时</strong>：若输入含时区偏移（如 <code>&#39;2026-04-21 14:00:00+08&#39;</code>），直接换算为 UTC 时间戳存入；若不含时区，则按当前会话 <code>TimeZone</code> 解释后换算为 UTC 存入。</li>
+<li><strong>读取时</strong>：将内部 UTC 值换算为当前会话 <code>TimeZone</code> 对应的本地时间字符串返回。</li>
+</ul>
+</li>
+<li><strong>选型铁律</strong>：<ul>
+<li><strong>发生过的绝对时刻</strong>（创建&#x2F;更新时间、日志时间戳、支付时间、过期时间）→ <strong>一律使用 <code>timestamptz</code></strong>；若某业务还需记住用户当时的本地时区（如跨国日程提醒“下周一早上 9 点”），需额外增加一列 <code>tz_name text</code> 保存 IANA 时区名（如 <code>&#39;Asia/Shanghai&#39;</code>），切勿依赖 <code>timetz</code>。</li>
+<li><strong>纯粹的挂钟时间 &#x2F; 无时区概念的日历日期</strong>（如节假日日期）→ 使用 <code>date</code> 或 <code>timestamp</code>。</li>
+</ul>
+</li>
+<li><strong><code>interval</code> 的三元组语义</strong>：PostgreSQL 内部将 <code>interval</code> 存为 <code>(months, days, microseconds)</code> 三个独立整数，因此 <code>&#39;1 month&#39;::interval</code> 并不等价于 <code>&#39;30 days&#39;::interval</code>，与真实日期相加减时能够正确处理 28&#x2F;29&#x2F;30&#x2F;31 天及夏令时（DST）跨天（23&#x2F;25 小时）规则。</li>
+</ul>
+<hr>
+<h2 id="五、半结构化、标识与二进制类型"><a href="#五、半结构化、标识与二进制类型" class="headerlink" title="五、半结构化、标识与二进制类型"></a>五、半结构化、标识与二进制类型</h2><h3 id="5-1-json-vs-jsonb"><a href="#5-1-json-vs-jsonb" class="headerlink" title="5.1 json vs. jsonb"></a>5.1 <code>json</code> vs. <code>jsonb</code></h3><table>
+<thead>
+<tr>
+<th align="left">对比维度</th>
+<th align="left"><code>json</code></th>
+<th align="left"><code>jsonb</code></th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>底层格式</strong></td>
+<td align="left">原始文本原样存储</td>
+<td align="left"><strong>分解后的二进制树结构</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>空白符 &#x2F; 键顺序 &#x2F; 重复键</strong></td>
+<td align="left">全部原样保留</td>
+<td align="left">去除空白、不保键顺序、<strong>重复键仅保留最后值</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>写入耗时</strong></td>
+<td align="left">较快（仅做语法校验）</td>
+<td align="left">略慢（需解析并构建二进制结构）</td>
+</tr>
+<tr>
+<td align="left"><strong>读取与过滤耗时</strong></td>
+<td align="left">慢（每次读取都需重新解析文本）</td>
+<td align="left"><strong>极快</strong>（直接二进制寻址与比较）</td>
+</tr>
+<tr>
+<td align="left"><strong>GIN 索引支持</strong></td>
+<td align="left">不支持直接建 GIN 索引</td>
+<td align="left"><strong>原生支持</strong>（支持 <code>@&gt;</code>、<code>?</code>、&#96;?</td>
+</tr>
+<tr>
+<td align="left"><strong>工程推荐</strong></td>
+<td align="left">仅用于原始审计报文逐字节归档</td>
+<td align="left"><strong>99% 业务场景首选</strong></td>
+</tr>
+</tbody></table>
+<h4 id="jsonb-两种-GIN-操作符类权衡"><a href="#jsonb-两种-GIN-操作符类权衡" class="headerlink" title="jsonb 两种 GIN 操作符类权衡"></a><code>jsonb</code> 两种 GIN 操作符类权衡</h4><ul>
+<li><strong><code>jsonb_ops</code>（默认）</strong>：为文档中所有键和值建立倒排索引。支持 <code>@&gt;</code>（包含）、<code>?</code>（键存在）、<code>?|</code>、<code>?&amp;</code> 全套算子，但索引体积较大。</li>
+<li><strong><code>jsonb_path_ops</code></strong>：仅存储从根到叶路径与值的哈希。索引体积通常明显更小、写入与 <code>@&gt;</code> 包含查询更快，但<strong>不支持 <code>?</code>、<code>?|</code>、<code>?&amp;</code> 键存在性查询</strong>。</li>
+</ul>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE TABLE</span> events (</span><br><span class="line">    id         <span class="type">bigint</span> GENERATED ALWAYS <span class="keyword">AS</span> <span class="keyword">IDENTITY</span> <span class="keyword">PRIMARY KEY</span>,</span><br><span class="line">    payload    jsonb <span class="keyword">NOT NULL</span>,</span><br><span class="line">    created_at timestamptz <span class="keyword">NOT NULL</span> <span class="keyword">DEFAULT</span> now()</span><br><span class="line">);</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 仅需 @&gt; 包含查询时，jsonb_path_ops 索引更小、查询更快</span></span><br><span class="line"><span class="keyword">CREATE</span> INDEX idx_events_payload_gin <span class="keyword">ON</span> events <span class="keyword">USING</span> gin (payload jsonb_path_ops);</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 命中 idx_events_payload_gin</span></span><br><span class="line"><span class="keyword">SELECT</span> id, payload<span class="operator">-</span><span class="operator">&gt;&gt;</span><span class="string">&#x27;user&#x27;</span> <span class="keyword">AS</span> user_name</span><br><span class="line"><span class="keyword">FROM</span> events</span><br><span class="line"><span class="keyword">WHERE</span> payload @<span class="operator">&gt;</span> <span class="string">&#x27;&#123;&quot;action&quot;: &quot;purchase&quot;, &quot;status&quot;: &quot;ok&quot;&#125;&#x27;</span>;</span><br></pre></td></tr></table></figure>
+
+<h3 id="5-2-uuid：为何强于-varchar-36-以及-v4-v7-索引差异"><a href="#5-2-uuid：为何强于-varchar-36-以及-v4-v7-索引差异" class="headerlink" title="5.2 uuid：为何强于 varchar(36) 以及 v4 &#x2F; v7 索引差异"></a>5.2 <code>uuid</code>：为何强于 <code>varchar(36)</code> 以及 v4 &#x2F; v7 索引差异</h3><ul>
+<li><strong>存储压缩</strong>：<code>uuid</code> 以原生二进制形式固定占用 <strong>$16\text{ Bytes}$</strong>，远小于存储带连字符文本的 <code>varchar(36)</code>（$37\text{ Bytes}$），B-tree 索引页可容纳超过两倍的键值。</li>
+<li><strong>随机性引发的 B-tree 页分裂</strong>：<code>gen_random_uuid()</code>（PostgreSQL 13+ 内置）生成的 <strong>UUIDv4</strong> 完全随机，作为大表主键插入时会导致 B-tree 叶子页随机分裂、索引膨胀与 Buffer Pool 缓存命中率骤降。</li>
+<li><strong>现代方案 UUIDv7</strong>：UUIDv7 在高位编码了单调递增的毫秒级时间戳，兼具全局无中心唯一性与 B-tree 尾部追加局部性。<strong>PostgreSQL 18 已原生内置 <code>uuidv7()</code> 函数</strong>；在旧版本中则可在应用层生成 UUIDv7 后直接写入 <code>uuid</code> 列。</li>
+</ul>
+<h3 id="5-3-bytea"><a href="#5-3-bytea" class="headerlink" title="5.3 bytea"></a>5.3 <code>bytea</code></h3><p>用于存储二进制字节串（如 SHA-256 哈希摘要、加密密文、极小图标），头开销 $1$ 或 $4\text{ Bytes}$。注意：<strong>不要将 MB&#x2F;GB 级的大文件、视频或图片直接塞入 <code>bytea</code></strong>，否则会膨胀主表&#x2F;TOAST、拖慢备份恢复与复制延迟；大对象应存入对象存储（如 S3&#x2F;OSS），数据库仅记录路径元数据与校验和。</p>
+<hr>
+<h2 id="六、PostgreSQL-特色高频复合类型"><a href="#六、PostgreSQL-特色高频复合类型" class="headerlink" title="六、PostgreSQL 特色高频复合类型"></a>六、PostgreSQL 特色高频复合类型</h2><h3 id="6-1-数组（Array-T-）"><a href="#6-1-数组（Array-T-）" class="headerlink" title="6.1 数组（Array T[]）"></a>6.1 数组（Array <code>T[]</code>）</h3><p>PostgreSQL 支持任何内置或自定义类型的数组（如 <code>text[]</code>、<code>bigint[]</code>）。两个常见细节：</p>
+<ul>
+<li><strong>默认下标从 <code>1</code> 开始</strong>（而非 <code>0</code>）；</li>
+<li><strong>不支持原生外键约束</strong>校验数组内各元素的引用完整性（强关系建模仍建议拆解为关联表）。</li>
+</ul>
+<p>对于“多标签筛选”等读多写少场景，数组配合 GIN 索引非常高效：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE TABLE</span> articles (</span><br><span class="line">    id   <span class="type">bigint</span> GENERATED ALWAYS <span class="keyword">AS</span> <span class="keyword">IDENTITY</span> <span class="keyword">PRIMARY KEY</span>,</span><br><span class="line">    tags text[] <span class="keyword">NOT NULL</span> <span class="keyword">DEFAULT</span> <span class="string">&#x27;&#123;&#125;&#x27;</span></span><br><span class="line">);</span><br><span class="line"></span><br><span class="line"><span class="keyword">CREATE</span> INDEX idx_articles_tags_gin <span class="keyword">ON</span> articles <span class="keyword">USING</span> gin (tags);</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 包含全部指定标签 (@&gt;) 或存在交集 (&amp;&amp;)</span></span><br><span class="line"><span class="keyword">SELECT</span> id <span class="keyword">FROM</span> articles <span class="keyword">WHERE</span> tags @<span class="operator">&gt;</span> <span class="keyword">ARRAY</span>[<span class="string">&#x27;postgresql&#x27;</span>, <span class="string">&#x27;index&#x27;</span>];</span><br><span class="line"><span class="keyword">SELECT</span> id <span class="keyword">FROM</span> articles <span class="keyword">WHERE</span> tags <span class="operator">&amp;&amp;</span> <span class="keyword">ARRAY</span>[<span class="string">&#x27;llm&#x27;</span>, <span class="string">&#x27;rag&#x27;</span>];</span><br></pre></td></tr></table></figure>
+
+<h3 id="6-2-范围类型（Range-Types）与排他约束"><a href="#6-2-范围类型（Range-Types）与排他约束" class="headerlink" title="6.2 范围类型（Range Types）与排他约束"></a>6.2 范围类型（Range Types）与排他约束</h3><p>内置 <code>int4range</code>、<code>int8range</code>、<code>numrange</code>、<code>daterange</code>、<code>tsrange</code>、<code>tstzrange</code>，天然表达左闭右开 <code>[lower, upper)</code> 等连续区间。结合 <strong>GiST 索引 + <code>EXCLUDE</code> 排他约束</strong>，可在数据库层原子级彻底杜绝“时间段重叠 &#x2F; 重复预订”的并发竞态：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE</span> EXTENSION IF <span class="keyword">NOT</span> <span class="keyword">EXISTS</span> btree_gist;</span><br><span class="line"></span><br><span class="line"><span class="keyword">CREATE TABLE</span> room_bookings (</span><br><span class="line">    id      <span class="type">bigint</span> GENERATED ALWAYS <span class="keyword">AS</span> <span class="keyword">IDENTITY</span> <span class="keyword">PRIMARY KEY</span>,</span><br><span class="line">    room_id <span class="type">integer</span> <span class="keyword">NOT NULL</span>,</span><br><span class="line">    during  tstzrange <span class="keyword">NOT NULL</span>,</span><br><span class="line">    <span class="comment">-- 保证同一 room_id 的预订时间范围绝不重叠 (&amp;&amp;)</span></span><br><span class="line">    EXCLUDE <span class="keyword">USING</span> gist (room_id <span class="keyword">WITH</span> <span class="operator">=</span>, during <span class="keyword">WITH</span> <span class="operator">&amp;&amp;</span>)</span><br><span class="line">);</span><br></pre></td></tr></table></figure>
+
+<h3 id="6-3-网络地址类型（inet-cidr）"><a href="#6-3-网络地址类型（inet-cidr）" class="headerlink" title="6.3 网络地址类型（inet &#x2F; cidr）"></a>6.3 网络地址类型（<code>inet</code> &#x2F; <code>cidr</code>）</h3><ul>
+<li><code>inet</code>（$7$ 或 $19\text{ Bytes}$）：存储 IPv4&#x2F;IPv6 主机地址及其可选子网掩码位；</li>
+<li><code>cidr</code>（$7$ 或 $19\text{ Bytes}$）：严格表示网络块（主机位必须全为 $0$）。<br>二者均支持原生的子网包含运算符 <code>&lt;&lt;</code>、<code>&gt;&gt;</code>、<code>&lt;&lt;=</code>、<code>&gt;&gt;=</code>（如 <code>client_ip &lt;&lt;= &#39;10.0.0.0/8&#39;::cidr</code>），远优于使用字符串 <code>LIKE</code> 前缀匹配或手工位运算。</li>
+</ul>
+<h3 id="6-4-枚举类型（enum）的利弊权衡"><a href="#6-4-枚举类型（enum）的利弊权衡" class="headerlink" title="6.4 枚举类型（enum）的利弊权衡"></a>6.4 枚举类型（<code>enum</code>）的利弊权衡</h3><p>PostgreSQL 的 <code>enum</code> 内部存储为 <strong>$4\text{ Bytes}$</strong> 的 OID 映射整数，查询紧凑且写入时自动校验值域；但其架构局限非常明显：</p>
+<ul>
+<li><strong>支持追加，极难删除&#x2F;重排</strong>：<code>ALTER TYPE ... ADD VALUE</code> 只能追加（或指定前后位置），但<strong>不支持原生删除或修改已有枚举值</strong>（需要重建新类型并迁移列）。</li>
+<li><strong>选型建议</strong>：对于极少变更的稳定状态集（如 <code>order_side: buy/sell</code>）可用 <code>enum</code>；对于频繁演进的业务状态，<strong>优先使用 <code>text + CHECK</code> 约束或独立字典维表（Lookup Table + 外键）</strong>。</li>
+</ul>
+<hr>
+<h2 id="七、数据类型选型决策与高频避坑清单"><a href="#七、数据类型选型决策与高频避坑清单" class="headerlink" title="七、数据类型选型决策与高频避坑清单"></a>七、数据类型选型决策与高频避坑清单</h2><div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TB
+    Start[&quot;需要存储什么数据？&quot;] --&gt; Num[&quot;数值&quot;]
+    Start --&gt; Str[&quot;文本 &#x2F; 标识&quot;]
+    Start --&gt; Time[&quot;日期 &#x2F; 时间&quot;]
+    Start --&gt; Struct[&quot;半结构化 &#x2F; 多值&quot;]
+
+    Num --&gt;|&quot;精确整数 &#x2F; ID&quot;| Big[&quot;bigint (主键用 IDENTITY)&quot;]
+    Num --&gt;|&quot;金额 &#x2F; 账务&quot;| Dec[&quot;numeric(p, s) (禁用 float &#x2F; money)&quot;]
+    Num --&gt;|&quot;近似科学值&quot;| Flt[&quot;double precision&quot;]
+
+    Str --&gt;|&quot;普通字符串 &#x2F; 长文本&quot;| Txt[&quot;text (+ CHECK 限长) 或 varchar(n)&quot;]
+    Str --&gt;|&quot;全局唯一 ID&quot;| Uuid[&quot;uuid (优先 UUIDv7)&quot;]
+    Str --&gt;|&quot;枚举状态&quot;| Enm[&quot;稳定: enum &#x2F; 易变: text+CHECK 或维表&quot;]
+
+    Time --&gt;|&quot;绝对时刻 &#x2F; 日志&quot;| Tz[&quot;timestamptz (禁用 timetz)&quot;]
+    Time --&gt;|&quot;纯日期&quot;| Dt[&quot;date&quot;]
+    Time --&gt;|&quot;时间跨度&quot;| Intv[&quot;interval&quot;]
+    Time --&gt;|&quot;不重叠时间段&quot;| Rng[&quot;tstzrange + EXCLUDE USING gist&quot;]
+
+    Struct --&gt;|&quot;动态属性 &#x2F; 需索引&quot;| JB[&quot;jsonb + GIN (优先 jsonb_path_ops)&quot;]
+    Struct --&gt;|&quot;简单无外键多值标签&quot;| Arr[&quot;T[] + GIN&quot;]
+  </pre></div>
+
+<h3 id="高频避坑速查表"><a href="#高频避坑速查表" class="headerlink" title="高频避坑速查表"></a>高频避坑速查表</h3><table>
+<thead>
+<tr>
+<th align="left">常见错误做法</th>
+<th align="left">隐患 &#x2F; 代价</th>
+<th align="left">正确替代方案</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left">用 <code>varchar(36)</code> 存 UUID</td>
+<td align="left">体积膨胀 $&gt;2\times$，索引效率腰斩，且允许非法格式写入</td>
+<td align="left">原生 <code>uuid</code>（$16\text{ B}$）</td>
+</tr>
+<tr>
+<td align="left">用 <code>double precision</code> 或 <code>money</code> 存金额</td>
+<td align="left">浮点精度丢失，或受 <code>lc_monetary</code> 区域设置干扰</td>
+<td align="left"><code>numeric(p, s)</code> 或最小单位 <code>bigint</code></td>
+</tr>
+<tr>
+<td align="left">用 <code>timestamp</code> 存跨时区业务事件</td>
+<td align="left">丢失时区基准，夏令时与多区域服务产生歧义</td>
+<td align="left"><code>timestamptz</code>（另存 IANA 时区名如需要）</td>
+</tr>
+<tr>
+<td align="left">用 <code>char(n)</code> 存变长编码或文本</td>
+<td align="left">末尾强制填空格、浪费空间、引发比较与客户端剥离困扰</td>
+<td align="left"><code>text</code> 或 <code>varchar(n)</code></td>
+</tr>
+<tr>
+<td align="left">用 <code>json</code> 存高频查询的业务扩展字段</td>
+<td align="left">每次查询反复解析文本，无法使用 GIN 索引</td>
+<td align="left"><code>jsonb</code> + 合适的 GIN 操作符类</td>
+</tr>
+<tr>
+<td align="left">用 <code>serial</code> 建新表自增主键</td>
+<td align="left">非标准语法，易出现序列权限或手工插入冲突</td>
+<td align="left"><code>bigint GENERATED ... AS IDENTITY</code></td>
+</tr>
+<tr>
+<td align="left">用随机 UUIDv4 作千万级大表主键</td>
+<td align="left">B-tree 索引严重随机分裂与膨胀</td>
+<td align="left"><code>bigint IDENTITY</code> 或有序 UUIDv7</td>
+</tr>
+<tr>
+<td align="left">随意排列建表列顺序</td>
+<td align="left">对齐填充字节白白浪费 $10%\text{–}30%$ 堆表与内存空间</td>
+<td align="left">按对齐字节降序排列（8B → 4B → 2B → 1B → 变长）</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="八、总结"><a href="#八、总结" class="headerlink" title="八、总结"></a>八、总结</h2><p>PostgreSQL 的类型选型本质上是在<strong>语义精确性、物理存储效率与索引&#x2F;约束表达力</strong>之间寻找最优解：标量字段遵循“<strong>整数用 <code>bigint</code>&#x2F;<code>IDENTITY</code>、金额用 <code>numeric</code>、文本用 <code>text</code>、时刻用 <code>timestamptz</code>、标识用 <code>uuid</code>（优先 v7）、半结构化用 <code>jsonb</code></strong>”的基线原则，再配合 <strong>Range + GiST 排他约束、数组 GIN 索引、<code>inet</code>&#x2F;<code>cidr</code> 原生网络运算符</strong>，即可充分发挥 PostgreSQL 强类型引擎在数据可靠性与查询性能上的全部优势；而在物理表设计阶段，留心 <strong><code>typalign</code> 列顺序对齐与 TOAST 阈值</strong>，往往能在不改动一行应用代码的前提下显著压低大表存储与内存开销。</p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg">TeaTang</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg/1a4448ff69c2/">https://blog.tbf1211.xx.kg/1a4448ff69c2/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://blog.tbf1211.xx.kg" target="_blank">1024 维度</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/">数据库</a><a class="post-meta__tags" href="/tags/2025/">2025</a><a class="post-meta__tags" href="/tags/PostgreSQL/">PostgreSQL</a></div><div class="post-share"><div class="social-share" data-image="/img/cover/default_cover-05.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/89df00bae124/" title="通过 PostgreSQL 触发器设计可靠的消息队列"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-01.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">通过 PostgreSQL 触发器设计可靠的消息队列</div></div><div class="info-2"><div class="info-item-1"> PostgreSQL 作为一款功能强大的关系型数据库管理系统 (RDBMS)，其事务特性、数据持久性以及对并发处理的良好支持，使其在特定场景下能够被用来构建可靠的消息队列。虽然专用的消息队列系统（如 Kafka, RabbitMQ, Redis Streams）在吞吐量、扩展性和复杂路由方面表现更优，但对于中低流量、对事务一致性要求高，且希望复用现有数据库基础设施的应用而言，使用 PostgreSQL 触发器和 LISTEN/NOTIFY 机制实现消息队列是一种可行且成本效益高的方案。本文将详细探讨如何利用 PostgreSQL 的核心特性来设计一个具备事务保障和至少一次交付能力的消息队列。  核心思想：利用 PostgreSQL 的事务性写入确保消息的原子性入队，通过 AFTER INSERT 触发器结合 NOTIFY 机制实现对新增消息的即时通知，同时消费者利用 SELECT FOR UPDATE SKIP LOCKED 在事务中安全地获取并处理消息，最终通过事务提交或回滚来保证消息的至少一次交付。   一、背景与动机在分布式系统中，消息队列是实现服务解耦、异步通信和流量削...</div></div></div></a><a class="pagination-related" href="/3f1235780eb1/" title="PostgreSQL 索引详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-31.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">PostgreSQL 索引详解</div></div><div class="info-2"><div class="info-item-1"> PostgreSQL 索引 是一种特殊的查找表，数据库搜索引擎用它来加速数据检索。它们是优化数据库查询性能的关键工具，尤其是在处理大量数据时。通过在表中的一列或多列上创建索引，可以显著减少数据库服务器在查找特定数据时需要扫描的数据量，从而提高查询速度。  核心思想：索引通过预先排序或组织表中的数据，创建指向实际数据行的快速查找路径，从而将全表扫描 (Full Table Scan) 转换为高效的索引扫描 (Index Scan)，但代价是增加存储空间和写操作的开销。   一、索引基础概念1.1 什么是索引？可以把数据库索引类比为一本书的目录。当你需要查找书中的某个特定主题时，你会首先查阅目录，而不是从头到尾翻阅整本书。目录（索引）提供了快速定位到相关内容（数据行）的页码（数据物理地址）。 1.2 为什么需要索引？ 加速数据检索：主要目的，尤其对 SELECT 查询中的 WHERE、ORDER BY、GROUP BY、JOIN 子句影响显著。 强制唯一性：唯一索引 (Unique Index) 可以确保表中的某列或多列的组合值是唯一的。 优化排序：如果查询结果需要按索引列排序，数...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/c4ce9fa15daa/" title="PostgreSQL 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-24.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-05</div><div class="info-item-2">PostgreSQL 详解</div></div><div class="info-2"><div class="info-item-1"> PostgreSQL 是一个强大、开源、高级的对象关系型数据库系统 (Object-Relational Database System, ORDBMS)。它以其卓越的稳定性、数据完整性、功能丰富性以及严格遵循 SQL 标准而闻名。PostgreSQL 支持 SQL 语言（包括大部分 SQL:2011 标准）并提供了许多现代特性，如复杂查询、外键、事务、用户定义类型和函数、继承、并发控制等。它被广泛应用于各种规模的应用程序，从小型独立项目到大型企业级系统。  核心思想：PostgreSQL 不仅是一个关系型数据库，还融合了面向对象的特性，提供强大的数据完整性保证（ACID），并采用先进的并发控制机制（MVCC），以支持高并发读写和复杂的业务逻辑。   一、核心概念1.1 ACID 特性PostgreSQL 严格遵循事务的 ACID 特性，确保数据的可靠性和完整性。  原子性 (Atomicity)：一个事务中的所有操作，要么全部成功，要么全部失败回滚。事务是不可分割的最小工作单元。 一致性 (Consistency)：事务完成后，数据库必须从一个一致状态转换到另一个一致状态。所...</div></div></div></a><a class="pagination-related" href="/89df00bae124/" title="通过 PostgreSQL 触发器设计可靠的消息队列"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-01.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-09</div><div class="info-item-2">通过 PostgreSQL 触发器设计可靠的消息队列</div></div><div class="info-2"><div class="info-item-1"> PostgreSQL 作为一款功能强大的关系型数据库管理系统 (RDBMS)，其事务特性、数据持久性以及对并发处理的良好支持，使其在特定场景下能够被用来构建可靠的消息队列。虽然专用的消息队列系统（如 Kafka, RabbitMQ, Redis Streams）在吞吐量、扩展性和复杂路由方面表现更优，但对于中低流量、对事务一致性要求高，且希望复用现有数据库基础设施的应用而言，使用 PostgreSQL 触发器和 LISTEN/NOTIFY 机制实现消息队列是一种可行且成本效益高的方案。本文将详细探讨如何利用 PostgreSQL 的核心特性来设计一个具备事务保障和至少一次交付能力的消息队列。  核心思想：利用 PostgreSQL 的事务性写入确保消息的原子性入队，通过 AFTER INSERT 触发器结合 NOTIFY 机制实现对新增消息的即时通知，同时消费者利用 SELECT FOR UPDATE SKIP LOCKED 在事务中安全地获取并处理消息，最终通过事务提交或回滚来保证消息的至少一次交付。   一、背景与动机在分布式系统中，消息队列是实现服务解耦、异步通信和流量削...</div></div></div></a><a class="pagination-related" href="/3f1235780eb1/" title="PostgreSQL 索引详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-31.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-07</div><div class="info-item-2">PostgreSQL 索引详解</div></div><div class="info-2"><div class="info-item-1"> PostgreSQL 索引 是一种特殊的查找表，数据库搜索引擎用它来加速数据检索。它们是优化数据库查询性能的关键工具，尤其是在处理大量数据时。通过在表中的一列或多列上创建索引，可以显著减少数据库服务器在查找特定数据时需要扫描的数据量，从而提高查询速度。  核心思想：索引通过预先排序或组织表中的数据，创建指向实际数据行的快速查找路径，从而将全表扫描 (Full Table Scan) 转换为高效的索引扫描 (Index Scan)，但代价是增加存储空间和写操作的开销。   一、索引基础概念1.1 什么是索引？可以把数据库索引类比为一本书的目录。当你需要查找书中的某个特定主题时，你会首先查阅目录，而不是从头到尾翻阅整本书。目录（索引）提供了快速定位到相关内容（数据行）的页码（数据物理地址）。 1.2 为什么需要索引？ 加速数据检索：主要目的，尤其对 SELECT 查询中的 WHERE、ORDER BY、GROUP BY、JOIN 子句影响显著。 强制唯一性：唯一索引 (Unique Index) 可以确保表中的某列或多列的组合值是唯一的。 优化排序：如果查询结果需要按索引列排序，数...</div></div></div></a><a class="pagination-related" href="/8be247b5e9ae/" title="微调大模型 (Finetuning LLMs) 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-24.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-05-20</div><div class="info-item-2">微调大模型 (Finetuning LLMs) 详解</div></div><div class="info-2"><div class="info-item-1"> 微调 (Finetuning) 是人工智能领域，特别是大语言模型 (LLM) 领域中的一项关键技术。它指的是在预训练好的大型模型基础上，使用特定任务或领域的数据集进一步训练模型的过程。通过微调，我们可以将一个通用的、在海量数据上学习到基础语言理解和生成能力的大模型，高效地适配到具体的场景需求，从而显著提升模型在该特定任务上的性能、准确性和可靠性。  核心思想：微调的核心在于利用通用大模型强大的“基础能力”，并通过小规模、高质量的领域数据进行“二次开发”，使其专业化。对于LLM而言，参数高效微调 (PEFT) 极大降低了微调的资源门槛，使其在实践中变得可行且高效。   一、为什么需要微调大模型？通用大语言模型（如 GPT-系列、Llama、Mistral 等）在预训练阶段学习了海量的文本数据，拥有强大的泛化能力、语言理解能力和常识。然而，它们在直接应用于特定任务或领域时仍存在局限性：  知识截止日期 (Knowledge Cut-off)：预训练数据通常有截止日期，模型无法获取最新信息。 幻觉 (Hallucination)：模型可能会生成看似合理但实际上错误或捏造的信息。 领域...</div></div></div></a><a class="pagination-related" href="/72095de6bac2/" title="B-Link Tree 详解：结构不变量、并发协议与工业级实现"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-10.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-22</div><div class="info-item-2">B-Link Tree 详解：结构不变量、并发协议与工业级实现</div></div><div class="info-2"><div class="info-item-1"> B-Link Tree（B-Link 树） 是由 Philip L. Lehman 与 S. Bing Yao 于 1981 年提出的高并发 $B^+$-Tree 变体（ACM TODS, Efficient Locking for Concurrent Operations on B-Trees）。它通过在树中每一层的每个节点上增加 High Key（高键） 与 Right-Link Pointer（右兄弟指针），将节点分裂的中间态（Half-Split）合法化，从而彻底消除传统并发 $B^+$-Tree 的锁耦合（Lock Coupling &#x2F; Latch Crabbing），使读操作在任意时刻最多仅持有 1 个节点 Latch。  核心设计哲学：用“结构上的瞬态松弛”换取“并发上的极简锁协议”。父节点指针允许短暂滞后于子节点的分裂；任何撞上陈旧下行指针的并发线程，只需依据 high_key 判断越界并沿 right_link 执行 Move-Right 即可无阻塞自愈。    一、关键概念定义 Latch 与 Lock（物理锁 vs 逻辑锁）：Latch 是保护...</div></div></div></a><a class="pagination-related" href="/52f0d40a45d8/" title="LangGraph 常用编排模式详解：ReAct、Supervisor 与 Plan-Execute"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-07.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-11-21</div><div class="info-item-2">LangGraph 常用编排模式详解：ReAct、Supervisor 与 Plan-Execute</div></div><div class="info-2"><div class="info-item-1"> LangGraph 编排模式（Orchestration Patterns） 是指基于**有状态有向循环图（Stateful Directed Cyclic Graph）构建大语言模型（LLM）应用时，对控制流（由谁在何时执行）与数据流（状态如何合并与隔离）**的标准化架构抽象。与仅支持无环流水线（DAG）的传统调用链不同，LangGraph 借鉴 Pregel 批量同步并行（BSP）模型，原生支持循环迭代、条件路由、动态并发扇出、持久化检查点与人工中断（Human-in-the-Loop）。  核心权衡：Agent 编排的本质是在**确定性（可预测、低延迟、易审计）与自主性（适应开放式任务与动态纠错）**之间定位工程平衡点。复杂度更高的多智能体拓扑并不自动带来更优效果——能用单节点或确定性工作流解决的问题，不应引入不必要的自治循环。   一、LangGraph 编排的形式化执行模型1.1 核心概念定义在深入具体模式前，先明确构成所有 LangGraph 编排拓扑的五个基础原语：  State（共享状态）：贯穿整张图的结构化数据契约（通常定义为 TypedDict、datacl...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">TeaTang</div><div class="author-info-description"></div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">752</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">275</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/teatang"><i class="fab fa-github"></i><span>GitHub主页</span></a><div class="card-info-social-icons"><a class="social-icon" href="mailto:tea.tang1211@gmail.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">网站更多功能即将上线，敬请期待！</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E6%A0%B8%E5%BF%83%E6%A6%82%E5%BF%B5%E4%B8%8E%E5%BA%95%E5%B1%82%E5%AD%98%E5%82%A8%E6%9C%BA%E5%88%B6"><span class="toc-text">一、核心概念与底层存储机制</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-1-%E5%85%B3%E9%94%AE%E6%A6%82%E5%BF%B5%E5%AE%9A%E4%B9%89"><span class="toc-text">1.1 关键概念定义</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-2-%E5%88%97%E9%A1%BA%E5%BA%8F%E5%AF%B9%E9%BD%90%E5%AF%B9%E8%A1%8C%E5%A4%A7%E5%B0%8F%E7%9A%84%E7%9C%9F%E5%AE%9E%E5%BD%B1%E5%93%8D"><span class="toc-text">1.2 列顺序对齐对行大小的真实影响</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E6%95%B0%E5%80%BC%E7%B1%BB%E5%9E%8B%EF%BC%88Numeric-Types%EF%BC%89"><span class="toc-text">二、数值类型（Numeric Types）</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E5%B8%B8%E7%94%A8%E6%95%B0%E5%80%BC%E7%B1%BB%E5%9E%8B%E5%AF%B9%E7%85%A7"><span class="toc-text">2.1 常用数值类型对照</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-%E4%B8%89%E4%B8%AA%E5%85%B3%E9%94%AE%E5%B7%A5%E7%A8%8B%E5%8E%9F%E5%88%99"><span class="toc-text">2.2 三个关键工程原则</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E5%AD%97%E7%AC%A6%E4%B8%8E%E5%B8%83%E5%B0%94%E7%B1%BB%E5%9E%8B%EF%BC%88Character-Boolean-Types%EF%BC%89"><span class="toc-text">三、字符与布尔类型（Character &amp; Boolean Types）</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-char-n-%E3%80%81varchar-n-%E4%B8%8E-text-%E7%9A%84%E7%9C%9F%E7%9B%B8"><span class="toc-text">3.1 char(n)、varchar(n) 与 text 的真相</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-%E5%B8%83%E5%B0%94%E7%B1%BB%E5%9E%8B-boolean"><span class="toc-text">3.2 布尔类型 boolean</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E6%97%A5%E6%9C%9F%E4%B8%8E%E6%97%B6%E9%97%B4%E7%B1%BB%E5%9E%8B%EF%BC%88Date-Time-Types%EF%BC%89"><span class="toc-text">四、日期与时间类型（Date&#x2F;Time Types）</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-%E5%B8%B8%E7%94%A8%E6%97%B6%E9%97%B4%E7%B1%BB%E5%9E%8B%E5%AF%B9%E7%85%A7"><span class="toc-text">4.1 常用时间类型对照</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-%E6%B7%B1%E5%85%A5%E7%90%86%E8%A7%A3-timestamptz%EF%BC%88%E6%A0%B8%E5%BF%83%E8%AF%AF%E5%8C%BA%E6%BE%84%E6%B8%85%EF%BC%89"><span class="toc-text">4.2 深入理解 timestamptz（核心误区澄清）</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E5%8D%8A%E7%BB%93%E6%9E%84%E5%8C%96%E3%80%81%E6%A0%87%E8%AF%86%E4%B8%8E%E4%BA%8C%E8%BF%9B%E5%88%B6%E7%B1%BB%E5%9E%8B"><span class="toc-text">五、半结构化、标识与二进制类型</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-json-vs-jsonb"><span class="toc-text">5.1 json vs. jsonb</span></a><ol class="toc-child"><li class="toc-item toc-level-4"><a class="toc-link" href="#jsonb-%E4%B8%A4%E7%A7%8D-GIN-%E6%93%8D%E4%BD%9C%E7%AC%A6%E7%B1%BB%E6%9D%83%E8%A1%A1"><span class="toc-text">jsonb 两种 GIN 操作符类权衡</span></a></li></ol></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-uuid%EF%BC%9A%E4%B8%BA%E4%BD%95%E5%BC%BA%E4%BA%8E-varchar-36-%E4%BB%A5%E5%8F%8A-v4-v7-%E7%B4%A2%E5%BC%95%E5%B7%AE%E5%BC%82"><span class="toc-text">5.2 uuid：为何强于 varchar(36) 以及 v4 &#x2F; v7 索引差异</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-bytea"><span class="toc-text">5.3 bytea</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81PostgreSQL-%E7%89%B9%E8%89%B2%E9%AB%98%E9%A2%91%E5%A4%8D%E5%90%88%E7%B1%BB%E5%9E%8B"><span class="toc-text">六、PostgreSQL 特色高频复合类型</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-%E6%95%B0%E7%BB%84%EF%BC%88Array-T-%EF%BC%89"><span class="toc-text">6.1 数组（Array T[]）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-%E8%8C%83%E5%9B%B4%E7%B1%BB%E5%9E%8B%EF%BC%88Range-Types%EF%BC%89%E4%B8%8E%E6%8E%92%E4%BB%96%E7%BA%A6%E6%9D%9F"><span class="toc-text">6.2 范围类型（Range Types）与排他约束</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-3-%E7%BD%91%E7%BB%9C%E5%9C%B0%E5%9D%80%E7%B1%BB%E5%9E%8B%EF%BC%88inet-cidr%EF%BC%89"><span class="toc-text">6.3 网络地址类型（inet &#x2F; cidr）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-4-%E6%9E%9A%E4%B8%BE%E7%B1%BB%E5%9E%8B%EF%BC%88enum%EF%BC%89%E7%9A%84%E5%88%A9%E5%BC%8A%E6%9D%83%E8%A1%A1"><span class="toc-text">6.4 枚举类型（enum）的利弊权衡</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E6%95%B0%E6%8D%AE%E7%B1%BB%E5%9E%8B%E9%80%89%E5%9E%8B%E5%86%B3%E7%AD%96%E4%B8%8E%E9%AB%98%E9%A2%91%E9%81%BF%E5%9D%91%E6%B8%85%E5%8D%95"><span class="toc-text">七、数据类型选型决策与高频避坑清单</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E9%AB%98%E9%A2%91%E9%81%BF%E5%9D%91%E9%80%9F%E6%9F%A5%E8%A1%A8"><span class="toc-text">高频避坑速查表</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">八、总结</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-28.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"/></a><div class="content"><a class="title" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景">黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景</a><time datetime="2026-11-19T22:24:00.000Z" title="发表于 2026-11-20 06:24:00">2026-11-20</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-12.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Rust GPUI 架构解析与高性能原生 GUI 研发指南"/></a><div class="content"><a class="title" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南">Rust GPUI 架构解析与高性能原生 GUI 研发指南</a><time datetime="2026-10-27T22:24:00.000Z" title="发表于 2026-10-28 06:24:00">2026-10-28</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-04.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"/></a><div class="content"><a class="title" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入">Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入</a><time datetime="2026-10-25T22:24:00.000Z" title="发表于 2026-10-26 06:24:00">2026-10-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-13.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark SQL 核心原理解析与实战操作指南"/></a><div class="content"><a class="title" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南">Apache Spark SQL 核心原理解析与实战操作指南</a><time datetime="2026-10-23T22:24:00.000Z" title="发表于 2026-10-24 06:24:00">2026-10-24</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-25.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark (Scala) 核心接口与算子深度解析"/></a><div class="content"><a class="title" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析">Apache Spark (Scala) 核心接口与算子深度解析</a><time datetime="2026-10-21T22:24:00.000Z" title="发表于 2026-10-22 06:24:00">2026-10-22</time></div></div></div></div></div></div></main><footer id="footer" style="background-image: url(/img/cover/default_cover-05.jpg);"><div class="footer-flex"><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">我的轨迹</div><div class="footer-flex-content"><a href="/archives/2023/" target="_blank" title="🆕 2023">🆕 2023</a><a href="/archives/2024/" target="_blank" title="🆒 2024">🆒 2024</a><a href="/archives/2025/" target="_blank" title="👨‍👩‍👦 2025">👨‍👩‍👦 2025</a><a href="/archives/2026/" target="_blank" title="🆙 2026">🆙 2026</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">维度</div><div class="footer-flex-content"><a href="/categories/" target="_blank" title="📁 分类">📁 分类</a><a href="/tags/" target="_blank" title="🔖 标签">🔖 标签</a><a href="/categories/" target="_blank" title="📽️ 时间线">📽️ 时间线</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">其他</div><div class="footer-flex-content"><a href="/shuoshuo" target="_blank" title="💬 说说">💬 说说</a></div></div></div></div><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2023 - 2026 By TeaTang</span><span class="framework-info"><span class="footer-separator">|</span><span>框架 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://hexo.io">Hexo</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.7.3"></script><script src="/js/main.js?v=5.7.3"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload@19.1.3/dist/lazyload.iife.min.js"></script><div class="js-pjax"><script>(() => {
+  const changeScriptToMath = article => {
+    article.querySelectorAll('script[type^="math/tex"]').forEach(el => {
+      const display = /mode=display/.test(el.type)
+      const node = document.createElement(display ? 'div' : 'span')
+      node.textContent = display
+        ? `$$${el.textContent}$$`
+        : `$${el.textContent}$`
+      el.parentNode.replaceChild(node, el)
+    })
+  }
+
+  const loadMathjax = () => {
+    const article = document.getElementById('article-container')
+    if (!article || article.querySelector('.hbe-container')) return
+    changeScriptToMath(article)
+
+    if (!window.MathJax) {
+      window.MathJax = {
+        loader: {
+          load: [
+            // Four font extension packages (optional)
+            //- '[tex]/bbm',
+            //- '[tex]/bboldx',
+            //- '[tex]/dsfont',
+            '[tex]/mhchem',
+            'ui/lazy'
+          ],
+          paths: {
+            'mathjax-newcm': '[mathjax]/../@mathjax/mathjax-newcm-font',
+
+            //- // Four font extension packages (optional)
+            //- 'mathjax-bbm-extension': '[mathjax]/../@mathjax/mathjax-bbm-font-extension',
+            //- 'mathjax-bboldx-extension': '[mathjax]/../@mathjax/mathjax-bboldx-font-extension',
+            //- 'mathjax-dsfont-extension': '[mathjax]/../@mathjax/mathjax-dsfont-font-extension',
+            'mathjax-mhchem-extension': '[mathjax]/../@mathjax/mathjax-mhchem-font-extension'
+          }
+        },
+        output: {
+          font: 'mathjax-newcm',
+        },
+        tex: {
+          inlineMath: [['$', '$'], ['\\(', '\\)']],
+          tags: 'none',
+          packages: {
+            '[+]': [
+              'mhchem'
+            ]
+          }
+        },
+        chtml: {
+          scale: 1.1
+        },
+        options: {
+          lazyMargin: '200px',
+          enableMenu: true,
+          menuOptions: {
+            settings: {
+              enrich: false  // Turn off Braille and voice narration text automatic generation
+            }
+          },
+        }
+      }
+
+      const script = document.createElement('script')
+      script.src = 'https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-mml-chtml.min.js'
+      script.id = 'MathJax-script'
+      script.async = true
+      document.head.appendChild(script)
+    } else {
+      MathJax.typesetClear()
+      MathJax.typesetPromise([ article ])
+    }
+  }
+
+  btf.addGlobalFn('encrypt', loadMathjax, 'mathjax')
+  if (window.pjax) loadMathjax()
+  else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadMathjax)
+  else loadMathjax()
+})()</script><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}<\/body><\/html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (false) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@12.4.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (theme in value) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const destroyChart = canvas => {
+    const chart = canvas && window.Chart && Chart.getChart(canvas)
+    if (chart) chart.destroy()
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, destroy its chart and remove it to avoid rendering duplicates
+      if (existingCanvas) {
+        destroyChart(existingCanvas)
+        existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Destroy all charts before navigating away to avoid leaks
+  btf.addGlobalFn('pjaxSendOnce', () => {
+    document.querySelectorAll('.chartjs-wrap canvas').forEach(destroyChart)
+  }, 'chartjs')
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/btf.js"></script><script data-pjax src="/self/wordcloud.js"></script><canvas class="fireworks" mobile="false"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/fireworks.min.js"></script><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-ribbon.min.js" size="40" alpha="0.4" zIndex="1000" mobile="false" data-click="ture"></script><script id="canvas_nest" defer="defer" color="0,200,200" opacity="0.7" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js" defer="defer"></script><script>document.addEventListener('DOMContentLoaded', () => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([data-fancybox])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: false,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => {
+      try {
+        fn()
+      } catch (err) {
+        console.debug('Pjax callback failed:', err)
+      }
+    })
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      if (!item.parentNode) return
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || ''
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    const responseURL = e.request && e.request.responseURL
+    if (e.request && e.request.status === 404) {
+      true
+        ? pjax.loadUrl('/404.html')
+        : responseURL && (window.location.href = responseURL)
+    } else if (responseURL) {
+      window.location.href = responseURL
+    }
+  })
+})</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章" type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.7.3"></script></div></div></body></html>
