@@ -1,0 +1,1122 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>pgvector 详解：数据类型、HNSW/IVFFlat 索引原理、混合检索与生产调优 | 1024 维度</title><meta name="author" content="TeaTang"><meta name="copyright" content="TeaTang"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="pgvector 是 PostgreSQL 最核心的开源向量相似性搜索扩展（Extension）。它在原生关系型引擎内引入了定&#x2F;变长向量数据类型、多种距离度量操作符以及 HNSW &#x2F; IVFFlat 近似最近邻（ANN）索引，使开发者能够在单一数据库中同时满足 ACID 事务一致性、复杂关系 JOIN、权限过滤与语义向量检索。  核心定位：pgvector 的最大优势不是“单">
+<meta property="og:type" content="article">
+<meta property="og:title" content="pgvector 详解：数据类型、HNSW&#x2F;IVFFlat 索引原理、混合检索与生产调优">
+<meta property="og:url" content="https://blog.tbf1211.xx.kg/0dfc833ed47c/index.html">
+<meta property="og:site_name" content="1024 维度">
+<meta property="og:description" content="pgvector 是 PostgreSQL 最核心的开源向量相似性搜索扩展（Extension）。它在原生关系型引擎内引入了定&#x2F;变长向量数据类型、多种距离度量操作符以及 HNSW &#x2F; IVFFlat 近似最近邻（ANN）索引，使开发者能够在单一数据库中同时满足 ACID 事务一致性、复杂关系 JOIN、权限过滤与语义向量检索。  核心定位：pgvector 的最大优势不是“单">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-19.jpg">
+<meta property="article:published_time" content="2025-04-15T22:24:00.000Z">
+<meta property="article:modified_time" content="2026-12-31T15:15:50.637Z">
+<meta property="article:author" content="TeaTang">
+<meta property="article:tag" content="数据库">
+<meta property="article:tag" content="2025">
+<meta property="article:tag" content="PostgreSQL">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-19.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "pgvector 详解：数据类型、HNSW/IVFFlat 索引原理、混合检索与生产调优",
+  "url": "https://blog.tbf1211.xx.kg/0dfc833ed47c/",
+  "image": "https://blog.tbf1211.xx.kg/img/cover/default_cover-19.jpg",
+  "datePublished": "2025-04-15T22:24:00.000Z",
+  "dateModified": "2026-12-31T15:15:50.637Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "TeaTang",
+      "url": "https://blog.tbf1211.xx.kg"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon-1.ico"><link rel="canonical" href="https://blog.tbf1211.xx.kg/0dfc833ed47c/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//fonts.googleapis.com" crossorigin=""/><meta name="google-site-verification" content="NdIUXAOVyGnnBhcrip0ksCawbdAzT0hlBZDE9u4jx6k"/><meta name="msvalidate.01" content="567E47D75E8DCF1282B9623AD914701E"/><meta name="baidu-site-verification" content="code-pE5rnuxcfD"/><link rel="stylesheet" href="/css/index.css?v=5.7.3"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const hour = new Date().getHours()
+          const start = 6
+          const end = 7
+          const isNight =
+            start < end
+                ? hour < start || hour >= end
+                : hour >= start || hour < end
+          if (theme === undefined) isNight ? activateDarkMode() : activateLightMode()
+          else theme === 'light' ? activateLightMode() : activateDarkMode()
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Titillium+Web&amp;display=swap" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":false,"top_n_per_article":1,"unescape":false,"pagination":{"enable":true,"hitsPerPage":8},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":400,"highlightFullpage":true,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: true,
+    post: true
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: {"limitCount":150,"languages":{"author":"作者: TeaTang","link":"链接: ","source":"来源: 1024 维度","info":"著作权归作者所有。商业转载请联系作者获得授权，非商业转载请注明出处。"}},
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.1/dist/infinitegrid.min.js',
+    buttonText: '加载更多',
+    errorText: '画廊加载失败'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: true,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'pgvector 详解：数据类型、HNSW/IVFFlat 索引原理、混合检索与生产调优',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="preconnect" href="https://jsd.012700.xyz"><link href="/self/btf.css" rel="stylesheet"><meta name="generator" content="Hexo 7.3.0"><link rel="alternate" href="/atom.xml" title="1024 维度" type="application/atom+xml">
+</head><body><script>window.__TAG_DATA__={"2023":198,"2024":195,"2025":239,"2026":116,"Python":49,"Rust":25,"REALITY":1,"AS4837/AS9929":1,"Docker":11,"微服务":3,"科学计算":1,"Pinia":2,"电影":3,"编码解码":2,"ETH":4,"AEAD":1,"CN2":1,"游戏技术":1,"React":8,"Monorepo":2,"提示词":1,"数据库":8,"GUI":1,"Trojan":1,"心理学":2,"MySQL":4,"Gin":1,"限流算法":1,"JavaScript":49,"Hyper-V":2,"医学知识":24,"名著":6,"比特币":1,"ANN":5,"开发框架":1,"Transformer":1,"Lean":1,"代码生成":7,"ESP32单片机":10,"中间件":10,"编程规范":2,"艺术":11,"前端技术":95,"Metasploit":3,"LangChain":12,"NIO":3,"消息队列":1,"分布式":1,"Node.js":10,"OAuth2.0":1,"Scala":5,"Pandas":1,"DHCP":1,"分布式系统":12,"儿童教育":7,"VLESS":3,"随机数":2,"gRPC":1,"网络协议":41,"Netlify":1,"HTMX":1,"虚拟机":3,"CI/CD":20,"爬虫":2,"网络编程":1,"防火墙":3,"Requests":1,"Electron":1,"Serverless":14,"文件系统":4,"内存泄漏":4,"SQL":1,"指针":1,"TLS":5,"数据结构":18,"UUID":2,"计算机视觉":8,"Flutter":1,"XPath":1,"Cloudflare":3,"网络爬虫":2,"WSL2":1,"Shell":5,"UDP":3,"硬件相关":7,"网络技术":38,"算法":9,"桌面开发":3,"Web3.0":13,"TanStackQuery":1,"Three.js":2,"NumPy":2,"CMI":1,"云服务":18,"Hysteria2":2,"模板引擎":2,"Vercel":4,"英语学习":18,"JDBC":3,"数据监控":5,"Arduino":3,"协程":1,"SQLite":2,"图像处理":1,"重放攻击":1,"Msfvenom":1,"Vue":11,"闭包":4,"编码规范":32,"PayFi":2,"项目构建":31,"API":3,"NAT":1,"Linux":26,"游戏开发":5,"音乐":11,"开源协议":1,"Web":7,"依赖注入":1,"CSS":9,"HTTPS":2,"Web影音":5,"Server":5,"异步编程":7,"设计模式":2,"反盗版":1,"Promise":6,"WebGL":4,"匹配模式":1,"产后知识":12,"元编程":3,"Grafana":3,"KCP":1,"帧率":1,"Lint":4,"信息技术":2,"GitHub":3,"Windows":9,"RPC":2,"NAS":6,"BaaS":1,"乐理":11,"Web技术":17,"原型链":1,"RAG":6,"Prompt":1,"SOCKS5":1,"Kubernetes":1,"macOS":20,"TypeScript":12,"开发工具":37,"Spring":2,"循环依赖":2,"数学":4,"移动开发":5,"浏览器扩展":1,"Pydantic":1,"加密算法":12,"网络设备":3,"泛型":6,"对称加密":3,"WebSocket":2,"疫苗":3,"并发编程":14,"代码质量":4,"现代医学":5,"Golang":83,"Solr":3,"符号语法":4,"身份认证":4,"负载均衡":2,"渗透测试":5,"构图":2,"哈希表":3,"HLS":3,"TailwindCSS":1,"认证":1,"Sass":1,"区块链":13,"Unicode":2,"Nginx":2,"PHP":8,"进程管理":3,"去中心化":13,"Cron":2,"拥塞控制算法":1,"PostCSS":1,"几何":2,"大数据":1,"LLM":43,"Prometheus":4,"向量":14,"电子元件":6,"逆向工程":2,"Ubuntu":1,"非对称加密":1,"程序设计":110,"哈希算法":3,"Shadowsocks":1,"Loki":2,"编程范式":14,"嵌入式系统":32,"GDScript":3,"测试":8,"Next.js":3,"硬件协议":6,"传统医学":2,"源码分析":1,"Beautiful Soup":1,"AWS":1,"HTTP":7,"C/C++":2,"硬件编程":32,"编程语法":24,"学习技巧":5,"P2P":1,"Vite":2,"Telegram":1,"ORM":7,"WebDAV":1,"Godot":3,"NoSQL":1,"TCP":2,"日志":1,"Markdown":4,"lxml":1,"RTSP":1,"log":1,"WebAssembly":1,"XML":1,"计算机网络":130,"世纪难题":1,"代理协议":15,"Redis":4,"Stylus":1,"HTML":7,"Gateway":1,"命令行":15,"编程技巧":7,"TCP/IP":1,"ESP-IDF":2,"RAID":2,"FRP":1,"身份验证":1,"Axios":1,"Git":11,"Ai":1,"GC":5,"cache":2,"PostgreSQL":6,"包管理":8,"数据处理":2,"数据校验":3,"AI":63,"VMess":1,"性能优化":2,"装饰器":1,"DNS":1,"Makefile":3,"函数式编程":5,"语言版本":6,"OpenCV":1,"网络安全":24,"容器技术":5,"简谱":3,"goroutine":16,"TUIC":1,"单词记忆":18,"WebView":1,"STUN":1,"Less":1,"跨域":1,"JVM":2,"Java":40,"TresJS":1};</script><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">754</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">275</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg fixed" id="page-header" style="background-image: url(/img/cover/default_cover-19.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">1024 维度</span></a><a class="nav-page-title" href="/"><span class="site-name">pgvector 详解：数据类型、HNSW/IVFFlat 索引原理、混合检索与生产调优</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">pgvector 详解：数据类型、HNSW/IVFFlat 索引原理、混合检索与生产调优</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2025-04-15T22:24:00.000Z" title="发表于 2025-04-16 06:24:00">2025-04-16</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E4%B8%AD%E9%97%B4%E4%BB%B6/">中间件</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E4%B8%AD%E9%97%B4%E4%BB%B6/PostgreSQL/">PostgreSQL</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">4169</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>18 分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p><strong>pgvector</strong> 是 PostgreSQL 最核心的开源向量相似性搜索扩展（Extension）。它在原生关系型引擎内引入了<strong>定&#x2F;变长向量数据类型</strong>、多种<strong>距离度量操作符</strong>以及 <strong>HNSW &#x2F; IVFFlat 近似最近邻（ANN）索引</strong>，使开发者能够在单一数据库中同时满足 <strong>ACID 事务一致性、复杂关系 JOIN、权限过滤与语义向量检索</strong>。</p>
+</blockquote>
+<div class="note info flat"><p>核心定位：<strong>pgvector 的最大优势不是“单节点极速极限”，而是“消除双写同步与架构割裂”。</strong> 在百万至数千万级向量规模下，将业务元数据、全文检索（<code>tsvector</code>）与向量索引收敛在同一个 PostgreSQL 实例中，可彻底规避业务主库与独立向量库之间的最终一致性、孤儿数据与分布式事务难题。</p>
+</div>
+<hr>
+<h2 id="一、核心概念与基础定位"><a href="#一、核心概念与基础定位" class="headerlink" title="一、核心概念与基础定位"></a>一、核心概念与基础定位</h2><h3 id="1-1-关键概念定义"><a href="#1-1-关键概念定义" class="headerlink" title="1.1 关键概念定义"></a>1.1 关键概念定义</h3><ul>
+<li><strong>Embedding（嵌入向量）</strong>：将文本、图像或代码等非结构化数据经深度学习模型映射为高维实数向量 $v \in \mathbb{R}^d$，语义越相近的对象在向量空间中的距离越小。</li>
+<li><strong>KNN（Exact k-Nearest Neighbors，精确最近邻）</strong>：对表中全部向量执行全表扫描（Sequential Scan），逐一计算距离并排序返回前 $k$ 条结果。召回率恒为 $100%$，但时间复杂度为 $O(N \cdot d)$，在十万级以上高维数据上延迟急剧上升。</li>
+<li><strong>ANN（Approximate Nearest Neighbor，近似最近邻）</strong>：通过提前构建聚类或近邻图索引，牺牲极小部分召回率（Recall，如从 $100%$ 降至 $95%\text{–}99%$），换取数个数量级的查询加速。</li>
+<li><strong>Recall@K（召回率）</strong>：ANN 索引返回的前 $K$ 条结果中，真正属于精确 KNN 前 $K$ 名真实集合的比例：<br>$$\text{Recall@}K &#x3D; \frac{|\text{ANN\_Top}K \cap \text{Exact\_Top}K|}{K}$$</li>
+<li><strong>Overfiltering（过度过滤）</strong>：在使用后置过滤（Post-filtering）执行 <code>WHERE ... ORDER BY vec &lt;=&gt; $1 LIMIT K</code> 时，ANN 索引先取出一批全局最近邻，再按业务条件剔除不匹配行，导致最终返回结果<strong>少于 $K$ 条甚至为空</strong>。</li>
+<li><strong>Quantization（量化）</strong>：降低向量每个分量的数值精度（如 FP32 → FP16 → 1-bit 二值），在可接受的精度损耗范围内大幅压缩磁盘占用、内存需求与距离计算耗时。</li>
+</ul>
+<h3 id="1-2-什么时候选-pgvector，什么时候上专用向量库？"><a href="#1-2-什么时候选-pgvector，什么时候上专用向量库？" class="headerlink" title="1.2 什么时候选 pgvector，什么时候上专用向量库？"></a>1.2 什么时候选 pgvector，什么时候上专用向量库？</h3><table>
+<thead>
+<tr>
+<th align="left">评估维度</th>
+<th align="left">PostgreSQL + pgvector</th>
+<th align="left">专用分布式向量库（Milvus &#x2F; Qdrant 等）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>数据规模</strong></td>
+<td align="left">万级 ~ 数千万级（单机内存可容纳核心索引）</td>
+<td align="left">亿级 ~ 百亿级（需要原生分布式分片）</td>
+</tr>
+<tr>
+<td align="left"><strong>一致性要求</strong></td>
+<td align="left"><strong>强一致（ACID 事务）</strong>，与业务表原子提交</td>
+<td align="left">最终一致性居多，需异步同步管道</td>
+</tr>
+<tr>
+<td align="left"><strong>复杂关系&#x2F;权限过滤</strong></td>
+<td align="left">原生支持多表 JOIN、RLS 行级安全、事务约束</td>
+<td align="left">依赖标量 Payload 副本，无法做复杂关系 JOIN</td>
+</tr>
+<tr>
+<td align="left"><strong>运维复杂度</strong></td>
+<td align="left">极低（复用现有 PG 备份、HA、监控体系）</td>
+<td align="left">较高（需独立维护集群、同步链路与容灾）</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="二、向量数据类型与底层存储布局"><a href="#二、向量数据类型与底层存储布局" class="headerlink" title="二、向量数据类型与底层存储布局"></a>二、向量数据类型与底层存储布局</h2><p>自 <strong>pgvector 0.7.0</strong> 起，扩展共支持四种核心向量表示，分别面向稠密全精度、半精度压缩、二值量化与稀疏向量场景：</p>
+<table>
+<thead>
+<tr>
+<th align="left">类型名称</th>
+<th align="left">存储表示</th>
+<th align="left">单值字节大小公式</th>
+<th align="center">存储最大维度</th>
+<th align="center">可建索引最大维度</th>
+<th align="left">典型用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong><code>vector(d)</code></strong></td>
+<td align="left">IEEE 754 <code>float32</code></td>
+<td align="left">$4d + 8\text{ B}$</td>
+<td align="center">$16,000$</td>
+<td align="center">$2,000$</td>
+<td align="left">常规稠密 Embedding、重排精确打分</td>
+</tr>
+<tr>
+<td align="left"><strong><code>halfvec(d)</code></strong></td>
+<td align="left">IEEE 754 <code>float16</code></td>
+<td align="left">$2d + 8\text{ B}$</td>
+<td align="center">$16,000$</td>
+<td align="center">$4,000$</td>
+<td align="left"><strong>高性价比默认替代</strong>，索引与内存直接减半</td>
+</tr>
+<tr>
+<td align="left"><strong><code>bit(d)</code></strong></td>
+<td align="left">原生二值位串</td>
+<td align="left">$\lceil d&#x2F;8 \rceil + 8\text{ B}$</td>
+<td align="center">—</td>
+<td align="center">$64,000$</td>
+<td align="left">二值量化（BQ）粗排、大规模极速召回</td>
+</tr>
+<tr>
+<td align="left"><strong><code>sparsevec(d)</code></strong></td>
+<td align="left">稀疏索引-值对</td>
+<td align="left">$8 \cdot \text{nnz} + 16\text{ B}$</td>
+<td align="center">$10^9$</td>
+<td align="center">$1,000$ 个非零元</td>
+<td align="left">SPLADE &#x2F; 词法稀疏向量、混合检索</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p>注：当单列 <code>vector(1536)</code> 的大小为 $4 \times 1536 + 8 &#x3D; 6152\text{ Bytes}$（约 $6\text{ KiB}$），<strong>已超过 PostgreSQL 约 $2\text{ KiB}$ 的 TOAST 阈值</strong>，因此默认会触发行外存储（若为高熵浮点向量，pgvector 默认将存储策略设为 <code>EXTENDED</code> 或建议按需使用 <code>EXTERNAL</code> 避免无意义的 CPU 压缩开销）。</p>
+</blockquote>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE</span> EXTENSION IF <span class="keyword">NOT</span> <span class="keyword">EXISTS</span> vector;</span><br><span class="line"></span><br><span class="line"><span class="keyword">CREATE TABLE</span> documents (</span><br><span class="line">    id          <span class="type">bigint</span> GENERATED ALWAYS <span class="keyword">AS</span> <span class="keyword">IDENTITY</span> <span class="keyword">PRIMARY KEY</span>,</span><br><span class="line">    tenant_id   <span class="type">bigint</span> <span class="keyword">NOT NULL</span>,</span><br><span class="line">    content     text <span class="keyword">NOT NULL</span>,</span><br><span class="line">    <span class="comment">-- 1536 维半精度向量仅占 3080 B，内存与磁盘相比 float32 直接减半</span></span><br><span class="line">    embedding   halfvec(<span class="number">1536</span>) <span class="keyword">NOT NULL</span>,</span><br><span class="line">    <span class="comment">-- 自动维护的全文检索分词向量</span></span><br><span class="line">    fts         tsvector GENERATED ALWAYS <span class="keyword">AS</span> (to_tsvector(<span class="string">&#x27;simple&#x27;</span>, content)) STORED,</span><br><span class="line">    created_at  timestamptz <span class="keyword">NOT NULL</span> <span class="keyword">DEFAULT</span> now()</span><br><span class="line">);</span><br></pre></td></tr></table></figure>
+
+<div class="note info flat"><p><strong>存储实算对比（100 万条 1536 维向量，仅裸数据不含 HNSW 图边与行头开销）</strong>：</p>
+<ul>
+<li><code>vector(1536)</code>（FP32）：$10^6 \times 6152\text{ B} \approx \mathbf{5.73\text{ GiB}}$</li>
+<li><code>halfvec(1536)</code>（FP16）：$10^6 \times 3080\text{ B} \approx \mathbf{2.87\text{ GiB}}$</li>
+<li><code>bit(1536)</code>（1-bit BQ）：$10^6 \times 200\text{ B} \approx \mathbf{0.19\text{ GiB}}$（压缩约 $30\times$！）</li>
+</ul>
+</div>
+
+<hr>
+<h2 id="三、距离度量、操作符与归一化等价性"><a href="#三、距离度量、操作符与归一化等价性" class="headerlink" title="三、距离度量、操作符与归一化等价性"></a>三、距离度量、操作符与归一化等价性</h2><p>PostgreSQL 的索引扫描只对 <strong><code>ORDER BY expr ASC</code></strong> 做最优下推，因此 pgvector 将所有度量统一定义为“<strong>越小越相似</strong>”：</p>
+<table>
+<thead>
+<tr>
+<th align="center">操作符</th>
+<th align="left">距离度量</th>
+<th align="left">数学定义</th>
+<th align="left">HNSW &#x2F; IVFFlat 操作符类 (<code>vector</code> &#x2F; <code>halfvec</code>)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="center"><strong><code>&lt;-&gt;</code></strong></td>
+<td align="left">欧氏距离（L2）</td>
+<td align="left">$\sqrt{\sum_{i&#x3D;1}^d (u_i - v_i)^2}$</td>
+<td align="left"><code>vector_l2_ops</code> &#x2F; <code>halfvec_l2_ops</code></td>
+</tr>
+<tr>
+<td align="center"><strong><code>&lt;=&gt;</code></strong></td>
+<td align="left">余弦距离（Cosine）</td>
+<td align="left">$1 - \dfrac{u^\top v}{|u|_2 |v|_2}$</td>
+<td align="left"><code>vector_cosine_ops</code> &#x2F; <code>halfvec_cosine_ops</code></td>
+</tr>
+<tr>
+<td align="center"><strong><code>&lt;#&gt;</code></strong></td>
+<td align="left"><strong>负内积（Negative IP）</strong></td>
+<td align="left">$-u^\top v$</td>
+<td align="left"><code>vector_ip_ops</code> &#x2F; <code>halfvec_ip_ops</code></td>
+</tr>
+<tr>
+<td align="center"><strong><code>&lt;+&gt;</code></strong></td>
+<td align="left">曼哈顿距离（L1）</td>
+<td align="left">$\sum_{i&#x3D;1}^d |u_i - v_i|$</td>
+<td align="left"><code>vector_l1_ops</code> &#x2F; <code>halfvec_l1_ops</code>（仅 HNSW）</td>
+</tr>
+<tr>
+<td align="center"><strong><code>&lt;~&gt;</code></strong></td>
+<td align="left">汉明距离（Hamming）</td>
+<td align="left">$\text{popcount}(u \oplus v)$</td>
+<td align="left"><code>bit_hamming_ops</code>（仅 <code>bit</code>）</td>
+</tr>
+<tr>
+<td align="center"><strong><code>&lt;%&gt;</code></strong></td>
+<td align="left">杰卡德距离（Jaccard）</td>
+<td align="left">$1 - \dfrac{|u \cap v|}{|u \cup v|}$</td>
+<td align="left"><code>bit_jaccard_ops</code>（仅 <code>bit</code>）</td>
+</tr>
+</tbody></table>
+<h3 id="为什么归一化向量使用-负内积最快？"><a href="#为什么归一化向量使用-负内积最快？" class="headerlink" title="为什么归一化向量使用 &lt;#&gt; 负内积最快？"></a>为什么归一化向量使用 <code>&lt;#&gt;</code> 负内积最快？</h3><p>当所有向量均经过 L2 归一化（即 $|u|_2 &#x3D; |v|_2 &#x3D; 1$，绝大多数现代 Embedding 模型如 OpenAI、BGE、Qwen3-Embedding 均默认输出单位向量）时，三种距离之间存在严格的<strong>单调等价关系</strong>：</p>
+<p>$$d_{\text{L2}}^2(u, v) &#x3D; |u|_2^2 + |v|<em>2^2 - 2 u^\top v &#x3D; 2\big(1 - u^\top v\big) &#x3D; 2 \cdot d</em>{\text{cos}}(u, v)$$</p>
+<p>因此三者的 Top-$K$ 排序结果<strong>在数学上完全一致</strong>，但 <code>&lt;#&gt;</code>（负内积）省去了计算模长或开方的额外开销，直接对应硬件 SIMD 乘加指令（FMA），是归一化场景下理论最快的度量。</p>
+<blockquote>
+<p>注意：建索引时指定的<strong>操作符类</strong>必须与查询 <code>ORDER BY</code> 中使用的<strong>操作符</strong>严格匹配（例如建索引用了 <code>vector_cosine_ops</code>，查询就必须使用 <code>&lt;=&gt;</code>），否则优化器将回退为全表扫描。</p>
+</blockquote>
+<hr>
+<h2 id="四、核心索引原理：IVFFlat-vs-HNSW"><a href="#四、核心索引原理：IVFFlat-vs-HNSW" class="headerlink" title="四、核心索引原理：IVFFlat vs HNSW"></a>四、核心索引原理：IVFFlat vs HNSW</h2><div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+    subgraph IVF[&quot;IVFFlat（倒排聚类文件）&quot;]
+        direction TB
+        C1((&quot;聚类 1&quot;))
+        C2((&quot;聚类 2&lt;br&#x2F;&gt;★ 查询点&quot;))
+        C3((&quot;聚类 3&quot;))
+        C1 --- C2 --- C3
+        NoteI[&quot;仅扫描离查询点最近的&lt;br&#x2F;&gt;probes 个 Voronoi 桶&quot;]
+    end
+
+    subgraph HNSW[&quot;HNSW（分层可导航小世界图）&quot;]
+        direction TB
+        L2[&quot;Layer 2 (稀疏高速层): ● ────── ●&quot;]
+        L1[&quot;Layer 1 (中继层): ● ── ● ── ● ── ●&quot;]
+        L0[&quot;Layer 0 (全量密集层): ●-●-●-●-●-●-●&quot;]
+        L2 --&gt;|&quot;逐层贪心下降&quot;| L1 --&gt;|&quot;收敛局部邻域&quot;| L0
+    end
+  </pre></div>
+
+<h3 id="4-1-两种索引机制全面对比"><a href="#4-1-两种索引机制全面对比" class="headerlink" title="4.1 两种索引机制全面对比"></a>4.1 两种索引机制全面对比</h3><table>
+<thead>
+<tr>
+<th align="left">对比维度</th>
+<th align="left">IVFFlat</th>
+<th align="left">HNSW</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>底层结构</strong></td>
+<td align="left">k-means 聚类的 Voronoi 倒排桶</td>
+<td align="left">多层邻近跳表图（Hierarchical Navigable Small World）</td>
+</tr>
+<tr>
+<td align="left"><strong>空表建索引</strong></td>
+<td align="left"><strong>不行</strong>（必须先灌入代表性数据才能聚类）</td>
+<td align="left"><strong>支持</strong>（支持从空表开始增量插入）</td>
+</tr>
+<tr>
+<td align="left"><strong>构建耗时</strong></td>
+<td align="left">快</td>
+<td align="left">较慢（需逐点建图与双向连边）</td>
+</tr>
+<tr>
+<td align="left"><strong>内存占用</strong></td>
+<td align="left">低</td>
+<td align="left"><strong>高</strong>（图结构本身显著大于裸向量聚类中心）</td>
+</tr>
+<tr>
+<td align="left"><strong>相同 Recall 下查询 QPS</strong></td>
+<td align="left">较低</td>
+<td align="left"><strong>大幅领先</strong>（典型生产首选）</td>
+</tr>
+<tr>
+<td align="left"><strong>数据分布漂移</strong></td>
+<td align="left">新数据分布变化后聚类中心失真，需重训重建</td>
+<td align="left">适应性更强，但大量删除&#x2F;更新仍会累积退化</td>
+</tr>
+</tbody></table>
+<h3 id="4-2-关键构建与查询参数"><a href="#4-2-关键构建与查询参数" class="headerlink" title="4.2 关键构建与查询参数"></a>4.2 关键构建与查询参数</h3><h4 id="（1）HNSW（推荐默认选择）"><a href="#（1）HNSW（推荐默认选择）" class="headerlink" title="（1）HNSW（推荐默认选择）"></a>（1）HNSW（推荐默认选择）</h4><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE</span> INDEX idx_docs_emb_hnsw</span><br><span class="line"><span class="keyword">ON</span> documents</span><br><span class="line"><span class="keyword">USING</span> hnsw (embedding halfvec_cosine_ops)</span><br><span class="line"><span class="keyword">WITH</span> (m <span class="operator">=</span> <span class="number">16</span>, ef_construction <span class="operator">=</span> <span class="number">64</span>);</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 会话/事务级动态调节召回与延迟权衡（推荐 SET LOCAL）</span></span><br><span class="line"><span class="keyword">BEGIN</span>;</span><br><span class="line"><span class="keyword">SET</span> <span class="keyword">LOCAL</span> hnsw.ef_search <span class="operator">=</span> <span class="number">100</span>;</span><br><span class="line"><span class="keyword">SELECT</span> id, content, embedding <span class="operator">&lt;=&gt;</span> $<span class="number">1</span> <span class="keyword">AS</span> distance</span><br><span class="line"><span class="keyword">FROM</span> documents</span><br><span class="line"><span class="keyword">ORDER</span> <span class="keyword">BY</span> distance</span><br><span class="line">LIMIT <span class="number">10</span>;</span><br><span class="line"><span class="keyword">COMMIT</span>;</span><br></pre></td></tr></table></figure>
+<ul>
+<li><strong><code>m</code></strong>（默认 <code>16</code>）：每个节点在每层的最大连接数。增大 <code>m</code> 可提升高维复杂分布的召回率，但显著增加图内存与构建耗时（常见 <code>16</code>~&#96;32&#96;）。</li>
+<li><strong><code>ef_construction</code></strong>（默认 <code>64</code>）：建图时的动态候选队列大小。必须满足 <code>ef_construction &gt;= 2 * m</code>；增大该值仅影响建图耗时，不影响查询内存，通常设为 <code>64</code>~&#96;200&#96;。</li>
+<li><strong><code>hnsw.ef_search</code></strong>（默认 <code>40</code>）：查询时的动态候选队列大小。调大可平滑提高 Recall@K，代价是访问更多图节点导致延迟微升（建议结合基准测试调至 <code>64</code>~&#96;200&#96;）。</li>
+</ul>
+<h4 id="（2）IVFFlat（适合内存紧缺且数据相对静态的批量库）"><a href="#（2）IVFFlat（适合内存紧缺且数据相对静态的批量库）" class="headerlink" title="（2）IVFFlat（适合内存紧缺且数据相对静态的批量库）"></a>（2）IVFFlat（适合内存紧缺且数据相对静态的批量库）</h4><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE</span> INDEX idx_docs_emb_ivf</span><br><span class="line"><span class="keyword">ON</span> documents</span><br><span class="line"><span class="keyword">USING</span> ivfflat (embedding halfvec_cosine_ops)</span><br><span class="line"><span class="keyword">WITH</span> (lists <span class="operator">=</span> <span class="number">1000</span>);</span><br><span class="line"></span><br><span class="line"><span class="keyword">SET</span> <span class="keyword">LOCAL</span> ivfflat.probes <span class="operator">=</span> <span class="number">10</span>;</span><br></pre></td></tr></table></figure>
+<ul>
+<li><strong><code>lists</code></strong>（默认 <code>100</code>）：聚类桶数量。官方经验起始值：表行数 $\le 100$ 万时取 $\text{rows} &#x2F; 1000$；超过 $100$ 万时取 $\sqrt{\text{rows}}$。</li>
+<li><strong><code>ivfflat.probes</code></strong>（默认 <code>1</code>）：查询时探测的最近聚类桶数，起始建议 $\sqrt{\text{lists}}$；设为等于 <code>lists</code> 时等价于精确全表扫描。</li>
+</ul>
+<div class="note info flat"><p><strong>关于 HNSW 图构建速度的决定性开关：<code>maintenance_work_mem</code></strong>。<br>构建 HNSW 索引时，若整个图结构无法装入 <code>maintenance_work_mem</code>，pgvector 会被迫切换至基于磁盘的回退模式，<strong>构建耗时可能骤增数倍甚至数十倍</strong>（PostgreSQL 日志会输出 <code>hnsw graph no longer fits into maintenance_work_mem</code> 警告）。大表建索引前应按需调大当前会话的该参数并开启并行：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">SET</span> maintenance_work_mem <span class="operator">=</span> <span class="string">&#x27;8GB&#x27;</span>;</span><br><span class="line"><span class="keyword">SET</span> max_parallel_maintenance_workers <span class="operator">=</span> <span class="number">4</span>;</span><br><span class="line"><span class="keyword">CREATE</span> INDEX CONCURRENTLY ...</span><br></pre></td></tr></table></figure></div>
+
+<hr>
+<h2 id="五、生产核心进阶特性"><a href="#五、生产核心进阶特性" class="headerlink" title="五、生产核心进阶特性"></a>五、生产核心进阶特性</h2><h3 id="5-1-破解条件过滤难题：Iterative-Index-Scans（pgvector-0-8-0-）"><a href="#5-1-破解条件过滤难题：Iterative-Index-Scans（pgvector-0-8-0-）" class="headerlink" title="5.1 破解条件过滤难题：Iterative Index Scans（pgvector 0.8.0+）"></a>5.1 破解条件过滤难题：Iterative Index Scans（pgvector 0.8.0+）</h3><p>在多租户 RAG 或按时间&#x2F;标签过滤的检索中，传统后置过滤极易触发 <strong>Overfiltering</strong>：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 旧版隐患：HNSW 只全局扫描 40 个候选，若该 tenant_id 仅占 1% 数据，很可能只返回 0~1 条！</span></span><br><span class="line"><span class="keyword">SELECT</span> id, content</span><br><span class="line"><span class="keyword">FROM</span> documents</span><br><span class="line"><span class="keyword">WHERE</span> tenant_id <span class="operator">=</span> <span class="number">42</span></span><br><span class="line"><span class="keyword">ORDER</span> <span class="keyword">BY</span> embedding <span class="operator">&lt;=&gt;</span> $<span class="number">1</span></span><br><span class="line">LIMIT <span class="number">10</span>;</span><br></pre></td></tr></table></figure>
+
+<p><strong>pgvector 0.8.0</strong> 正式引入了 <strong>Iterative Index Scans（迭代索引扫描）</strong>：当第一轮候选集被 <code>WHERE</code> 条件过滤后仍不足 <code>LIMIT</code> 数量时，索引扫描会<strong>自动继续向外扩张遍历更多图节点或倒排桶</strong>，直到凑满目标行数或触达扫描上限：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">BEGIN</span>;</span><br><span class="line"><span class="comment">-- relaxed_order: 允许轻微放宽绝对距离序以换取更高吞吐；strict_order: 严格保序</span></span><br><span class="line"><span class="keyword">SET</span> <span class="keyword">LOCAL</span> hnsw.iterative_scan <span class="operator">=</span> relaxed_order;</span><br><span class="line"><span class="comment">-- 防止极端罕见过滤条件扫穿整张图（默认 20000）</span></span><br><span class="line"><span class="keyword">SET</span> <span class="keyword">LOCAL</span> hnsw.max_scan_tuples <span class="operator">=</span> <span class="number">40000</span>;</span><br><span class="line"><span class="comment">-- 允许扫描阶段临时使用的内存倍率（相对 work_mem）</span></span><br><span class="line"><span class="keyword">SET</span> <span class="keyword">LOCAL</span> hnsw.scan_mem_multiplier <span class="operator">=</span> <span class="number">2</span>;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- IVFFlat 对应开关：</span></span><br><span class="line"><span class="comment">-- SET LOCAL ivfflat.iterative_scan = relaxed_order;</span></span><br><span class="line"><span class="comment">-- SET LOCAL ivfflat.max_probes = 50;</span></span><br><span class="line"></span><br><span class="line"><span class="keyword">SELECT</span> id, content, embedding <span class="operator">&lt;=&gt;</span> $<span class="number">1</span> <span class="keyword">AS</span> distance</span><br><span class="line"><span class="keyword">FROM</span> documents</span><br><span class="line"><span class="keyword">WHERE</span> tenant_id <span class="operator">=</span> <span class="number">42</span></span><br><span class="line"><span class="keyword">ORDER</span> <span class="keyword">BY</span> distance</span><br><span class="line">LIMIT <span class="number">10</span>;</span><br><span class="line"><span class="keyword">COMMIT</span>;</span><br></pre></td></tr></table></figure>
+
+<p><strong>三种过滤方案选型策略</strong>：</p>
+<ol>
+<li><strong>高选择性&#x2F;中等过滤比例（如命中率 $1%\text{–}100%$）</strong>：开启 <code>iterative_scan</code>；</li>
+<li><strong>低基数高频等值过滤（如按固定 <code>tenant_id</code> &#x2F; <code>category</code> 严格隔离）</strong>：建立**部分索引（Partial Index）**或直接按 <code>tenant_id</code> <strong>表分区（Partitioning）</strong>（每个活跃大租户拥有独立的小型 HNSW 索引）；</li>
+<li><strong>极低命中率过滤（如只筛 100 行）</strong>：直接让常规 B-tree 索引筛出这 100 行后再精确排序，比强走全局 HNSW 索引更快。</li>
+</ol>
+<h3 id="5-2-二值量化粗排-精确重排（Binary-Quantization-Rerank）"><a href="#5-2-二值量化粗排-精确重排（Binary-Quantization-Rerank）" class="headerlink" title="5.2 二值量化粗排 + 精确重排（Binary Quantization + Rerank）"></a>5.2 二值量化粗排 + 精确重排（Binary Quantization + Rerank）</h3><p>当向量总量达到数百万乃至上千万，但机器内存不足以全量缓存 FP32&#x2F;FP16 的 HNSW 图时，可利用**表达式索引（Expression Index）**仅将 <strong>1-bit 二值量化向量</strong>构建在 HNSW 中常驻内存，检索时先极速召回 Top-200 候选，再回表用原始高精度向量重排取 Top-10：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 1. 仅对二值量化后的 1536-bit 建立超紧凑 HNSW 索引（可节省约 90%+ 索引内存！）</span></span><br><span class="line"><span class="keyword">CREATE</span> INDEX idx_docs_bq_hnsw</span><br><span class="line"><span class="keyword">ON</span> documents</span><br><span class="line"><span class="keyword">USING</span> hnsw ((binary_quantize(embedding)::bit(<span class="number">1536</span>)) bit_hamming_ops);</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 2. 两阶段查询：BQ HNSW 粗排召回 200 条 -&gt; 原始 halfvec 精确重排输出 Top-10</span></span><br><span class="line"><span class="keyword">WITH</span> candidates <span class="keyword">AS</span> (</span><br><span class="line">    <span class="keyword">SELECT</span> id, content, embedding</span><br><span class="line">    <span class="keyword">FROM</span> documents</span><br><span class="line">    <span class="keyword">ORDER</span> <span class="keyword">BY</span> binary_quantize(embedding)::bit(<span class="number">1536</span>) <span class="operator">&lt;</span><span class="operator">~</span><span class="operator">&gt;</span> binary_quantize($<span class="number">1</span>::halfvec(<span class="number">1536</span>))</span><br><span class="line">    LIMIT <span class="number">200</span></span><br><span class="line">)</span><br><span class="line"><span class="keyword">SELECT</span> id, content, embedding <span class="operator">&lt;=&gt;</span> $<span class="number">1</span>::halfvec(<span class="number">1536</span>) <span class="keyword">AS</span> distance</span><br><span class="line"><span class="keyword">FROM</span> candidates</span><br><span class="line"><span class="keyword">ORDER</span> <span class="keyword">BY</span> distance</span><br><span class="line">LIMIT <span class="number">10</span>;</span><br></pre></td></tr></table></figure>
+
+<blockquote>
+<p>提醒：二值量化要求向量各维度均值接近 $0$（如 OpenAI <code>text-embedding-3</code>、Cohere 等现代模型表现极佳）；对高维度模型（$d \ge 1024$）重排倍数取 $10\times\text{–}30\times$ 即可恢复 $95%\text{–}99%$ 的原始召回率，而低维向量（如 384 维）信息损失相对明显，优先使用 <code>halfvec</code>。</p>
+</blockquote>
+<h3 id="5-3-混合检索（Hybrid-Search）：tsvector-pgvector-RRF"><a href="#5-3-混合检索（Hybrid-Search）：tsvector-pgvector-RRF" class="headerlink" title="5.3 混合检索（Hybrid Search）：tsvector + pgvector + RRF"></a>5.3 混合检索（Hybrid Search）：<code>tsvector</code> + <code>pgvector</code> + RRF</h3><p>纯向量检索容易漏掉专有名词、错误码、版本号与精准型号；纯关键词检索又无法理解同义改写。在 PostgreSQL 中，仅需一条 SQL 即可完成工业级 <strong>RRF（Reciprocal Rank Fusion，倒数排名融合）</strong>：</p>
+<p>$$\text{RRF}(d) &#x3D; \sum_{r \in {\text{vec}, \text{fts}}} \frac{1}{k + \text{rank}_r(d)}, \qquad k &#x3D; 60$$</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE</span> INDEX idx_docs_fts_gin <span class="keyword">ON</span> documents <span class="keyword">USING</span> gin (fts);</span><br><span class="line"></span><br><span class="line"><span class="keyword">WITH</span> vector_search <span class="keyword">AS</span> (</span><br><span class="line">    <span class="keyword">SELECT</span> id, <span class="built_in">ROW_NUMBER</span>() <span class="keyword">OVER</span> (<span class="keyword">ORDER</span> <span class="keyword">BY</span> embedding <span class="operator">&lt;=&gt;</span> $<span class="number">1</span>::halfvec(<span class="number">1536</span>)) <span class="keyword">AS</span> rank</span><br><span class="line">    <span class="keyword">FROM</span> documents</span><br><span class="line">    <span class="keyword">ORDER</span> <span class="keyword">BY</span> embedding <span class="operator">&lt;=&gt;</span> $<span class="number">1</span>::halfvec(<span class="number">1536</span>)</span><br><span class="line">    LIMIT <span class="number">40</span></span><br><span class="line">),</span><br><span class="line">keyword_search <span class="keyword">AS</span> (</span><br><span class="line">    <span class="keyword">SELECT</span> id, <span class="built_in">ROW_NUMBER</span>() <span class="keyword">OVER</span> (<span class="keyword">ORDER</span> <span class="keyword">BY</span> ts_rank_cd(fts, websearch_to_tsquery(<span class="string">&#x27;simple&#x27;</span>, $<span class="number">2</span>)) <span class="keyword">DESC</span>) <span class="keyword">AS</span> rank</span><br><span class="line">    <span class="keyword">FROM</span> documents</span><br><span class="line">    <span class="keyword">WHERE</span> fts @@ websearch_to_tsquery(<span class="string">&#x27;simple&#x27;</span>, $<span class="number">2</span>)</span><br><span class="line">    <span class="keyword">ORDER</span> <span class="keyword">BY</span> ts_rank_cd(fts, websearch_to_tsquery(<span class="string">&#x27;simple&#x27;</span>, $<span class="number">2</span>)) <span class="keyword">DESC</span></span><br><span class="line">    LIMIT <span class="number">40</span></span><br><span class="line">)</span><br><span class="line"><span class="keyword">SELECT</span></span><br><span class="line">    d.id,</span><br><span class="line">    d.content,</span><br><span class="line">    <span class="built_in">COALESCE</span>(<span class="number">1.0</span> <span class="operator">/</span> (<span class="number">60</span> <span class="operator">+</span> v.rank), <span class="number">0.0</span>) <span class="operator">+</span> <span class="built_in">COALESCE</span>(<span class="number">1.0</span> <span class="operator">/</span> (<span class="number">60</span> <span class="operator">+</span> k.rank), <span class="number">0.0</span>) <span class="keyword">AS</span> rrf_score</span><br><span class="line"><span class="keyword">FROM</span> vector_search v</span><br><span class="line"><span class="keyword">FULL</span> <span class="keyword">OUTER</span> <span class="keyword">JOIN</span> keyword_search k <span class="keyword">ON</span> v.id <span class="operator">=</span> k.id</span><br><span class="line"><span class="keyword">JOIN</span> documents d <span class="keyword">ON</span> d.id <span class="operator">=</span> <span class="built_in">COALESCE</span>(v.id, k.id)</span><br><span class="line"><span class="keyword">ORDER</span> <span class="keyword">BY</span> rrf_score <span class="keyword">DESC</span></span><br><span class="line">LIMIT <span class="number">10</span>;</span><br></pre></td></tr></table></figure>
+
+<blockquote>
+<p>中文分词说明：PostgreSQL 内置的 <code>&#39;simple&#39;</code> 词典仅按空格和标点切词，<strong>不适用于中文全文检索</strong>。中文生产环境可搭配 <code>pg_search</code>（BM25 &#x2F; Lindera &#x2F; Jieba 分词）、<code>pg_jieba</code> 或 <code>zhparser</code> 扩展替换上述 <code>fts</code> 分词器，RRF 融合框架保持完全不变。</p>
+</blockquote>
+<hr>
+<h2 id="六、性能调优、运维与常见避坑清单"><a href="#六、性能调优、运维与常见避坑清单" class="headerlink" title="六、性能调优、运维与常见避坑清单"></a>六、性能调优、运维与常见避坑清单</h2><h3 id="6-1-生产参数基线"><a href="#6-1-生产参数基线" class="headerlink" title="6.1 生产参数基线"></a>6.1 生产参数基线</h3><ul>
+<li><strong>内存规划</strong>：理想情况下 <code>HNSW 索引大小 + 活跃工作集</code> 应能够驻留在 <strong><code>shared_buffers</code> + 操作系统 Page Cache</strong> 中；一旦热图节点频繁触发随机磁盘 I&#x2F;O，p99 延迟会从几毫秒飙升至数百毫秒。</li>
+<li><strong>表与索引膨胀治理</strong>：PostgreSQL 的 MVCC 更新&#x2F;删除会产生死元组（Dead Tuples）。虽然 <code>VACUUM</code> 会回收 HNSW 与 IVFFlat 中不再可见的死节点，但在高频 <code>UPDATE/DELETE</code> 场景下，图连通性会逐渐劣化且空间不易立刻归还操作系统，需定期结合监控执行 <strong><code>REINDEX INDEX CONCURRENTLY</code></strong>。</li>
+<li><strong>批量灌数顺序</strong>：首次全量导入百万级文档时，<strong>先 <code>COPY</code> 灌入数据、再建 HNSW&#x2F;IVFFlat 索引</strong>，比先建空索引再逐条插入快一个数量级（同时避免产生大量零碎WAL）。</li>
+</ul>
+<h3 id="6-2-高频避坑速查表"><a href="#6-2-高频避坑速查表" class="headerlink" title="6.2 高频避坑速查表"></a>6.2 高频避坑速查表</h3><table>
+<thead>
+<tr>
+<th align="left">常见现象 &#x2F; 问题</th>
+<th align="left">根因分析</th>
+<th align="left">解决策略</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>建索引后查询依然全表扫描</strong></td>
+<td align="left">操作符与索引操作符类不匹配（如用 <code>vector_l2_ops</code> 建索引但用 <code>&lt;=&gt;</code> 查询）；或表行数太少优化器估算 Seq Scan 更快</td>
+<td align="left">对齐操作符与 <code>*_ops</code>；检查 <code>EXPLAIN (ANALYZE, BUFFERS)</code>；确认 <code>halfvec</code> 强转表达式与索引定义完全一致</td>
+</tr>
+<tr>
+<td align="left"><strong>带 <code>WHERE</code> 过滤查不满 <code>LIMIT 10</code></strong></td>
+<td align="left">后置过滤触发 Overfiltering，全局 Top-<code>ef_search</code> 中符合条件的行数不足</td>
+<td align="left">升级至 pgvector <code>0.8.0+</code> 并开启 <code>hnsw.iterative_scan = relaxed_order</code>；对高频低基数过滤改用部分索引或分区</td>
+</tr>
+<tr>
+<td align="left"><strong>创建 HNSW 索引卡住数小时</strong></td>
+<td align="left"><code>maintenance_work_mem</code> 过小导致图结构溢出至磁盘构建</td>
+<td align="left">会话级调大 <code>maintenance_work_mem</code> 至超出预估图大小，并适当调高 <code>max_parallel_maintenance_workers</code></td>
+</tr>
+<tr>
+<td align="left"><strong>查询延迟突然飙升数十倍</strong></td>
+<td align="left">HNSW 索引膨胀超出物理内存，触发大量随机读盘（<code>shared read</code> 暴增）</td>
+<td align="left">改用 <code>halfvec</code> 表达式索引或 BQ 二值量化索引；扩容内存或提高 <code>shared_buffers</code></td>
+</tr>
+<tr>
+<td align="left"><strong>无法校验当前 Recall 是否达标</strong></td>
+<td align="left">盲目使用默认 <code>ef_search = 40</code> 或 <code>probes = 1</code>，线上检索质量暗中滑坡</td>
+<td align="left">定期抽取线上样本查询，对比 <code>SET enable_indexscan = off</code> 的精确结果与索引结果的交集比例，定量校准参数</td>
+</tr>
+<tr>
+<td align="left"><strong>误把 <code>vector</code> 和业务文本塞进同一次频繁 <code>UPDATE</code></strong></td>
+<td align="left">每次只改一个状态布尔值都会触发 MVCC 整行复制及向量索引写入放大</td>
+<td align="left">将频繁变更的热元数据字段拆至主表，把稳定不变的 <code>embedding</code> 与文本拆分到只读&#x2F;低频改动的向量附表（通过主键 1:1 关联）</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="七、总结"><a href="#七、总结" class="headerlink" title="七、总结"></a>七、总结</h2><p><strong>pgvector</strong> 通过将 <code>vector</code> &#x2F; <code>halfvec</code> &#x2F; <code>bit</code> &#x2F; <code>sparsevec</code> 多精度表示、<strong>IVFFlat &#x2F; HNSW</strong> 近似索引以及 <strong>Iterative Index Scans</strong> 无缝融入 PostgreSQL 内核，已经成为中小至中大型 AI 应用与 RAG 系统最具工程性价比的底座选择。实践中遵循**“首选 <code>halfvec</code> + HNSW、先灌数后建索引、调足 <code>maintenance_work_mem</code>、过滤开 <code>iterative_scan</code>、召回靠 <code>binary_quantize</code> 减内存、排序用 <code>tsvector</code> + RRF 做混合融合”**这六条准则，即可在单套关系型数据库上稳定跑出高召回、低延迟、强一致的生产级检索能力。</p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg">TeaTang</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg/0dfc833ed47c/">https://blog.tbf1211.xx.kg/0dfc833ed47c/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://blog.tbf1211.xx.kg" target="_blank">1024 维度</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/">数据库</a><a class="post-meta__tags" href="/tags/2025/">2025</a><a class="post-meta__tags" href="/tags/PostgreSQL/">PostgreSQL</a></div><div class="post-share"><div class="social-share" data-image="/img/cover/default_cover-19.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/c1df397eedad/" title="TypeScript 各版本新特性详解 (TypeScript 1.0 至 最新稳定版)"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-08.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">TypeScript 各版本新特性详解 (TypeScript 1.0 至 最新稳定版)</div></div><div class="info-2"><div class="info-item-1"> TypeScript 是由 Microsoft 开发和维护的一种开源编程语言。它是 JavaScript 的一个超集，添加了可选的静态类型、类、接口等特性，旨在提高大型应用开发的效率和可维护性。自 2012 年首次发布以来，TypeScript 社区每月或每季度发布一个新版本，不断引入新的语言特性、编译器优化、工具改进和类型系统增强。理解这些版本特性对于 TypeScript 开发者来说至关重要，它能帮助我们编写更健壮、更现代化且更易于维护的代码。  核心思想： TypeScript 的版本迭代始终围绕着“提升开发者体验、增强类型安全性、更好地支持 JavaScript 新特性、改进工具链”这些目标，旨在弥合 JavaScript 的动态性与大型应用开发对静态分析需求的差距。   一、TypeScript 1.0 - 1.8：早期奠基与核心功能TypeScript 在早期版本主要关注语言的稳定、核心功能的完善以及与 JavaScript 的兼容性。 1.1 TypeScript 1.0 (2014-04-02) 第一个稳定版本：标志着 TypeScript 正式可以用于生产环境...</div></div></div></a><a class="pagination-related" href="/e208a03b114e/" title="JavaScript (ECMAScript) 各版本新特性详解 (ES1 至 ES2025)"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-09.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">JavaScript (ECMAScript) 各版本新特性详解 (ES1 至 ES2025)</div></div><div class="info-2"><div class="info-item-1"> JavaScript，正式名称为 ECMAScript (ES)，自 1997 年标准化以来，一直在不断发展。尤其是从 ES6 (ES2015) 开始，它进入了一个快速迭代的时代，每年都会发布一个新版本，引入大量的新特性、语法糖和标准库改进。理解这些新特性对于现代 JavaScript 开发者至关重要，它能帮助我们编写更简洁、更强大、更符合未来趋势的代码。  核心思想： ECMAScript 的版本迭代致力于提升开发效率、代码可读性、执行性能，并引入现代编程范式（如异步编程、模块化），同时保持向后兼容性。   一、早期版本：奠定基础 (ES1 - ES5)早期版本的 ECMAScript 奠定了 JavaScript 的基本语法和核心功能，但发展速度相对较慢。 1.1 ES1 (1997) - ES3 (1999) 基本语法：变量声明 (var)、函数、条件语句、循环、基本数据类型（字符串、数字、布尔、null、undefined）。 对象和数组：字面量创建、属性访问。 原型继承：基于原型的继承机制。 函数作用域：变量作用域规则。 try...catch：错误处理。 eval(...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/c4ce9fa15daa/" title="PostgreSQL 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-32.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-05</div><div class="info-item-2">PostgreSQL 详解</div></div><div class="info-2"><div class="info-item-1"> PostgreSQL 是一个强大、开源、高级的对象关系型数据库系统 (Object-Relational Database System, ORDBMS)。它以其卓越的稳定性、数据完整性、功能丰富性以及严格遵循 SQL 标准而闻名。PostgreSQL 支持 SQL 语言（包括大部分 SQL:2011 标准）并提供了许多现代特性，如复杂查询、外键、事务、用户定义类型和函数、继承、并发控制等。它被广泛应用于各种规模的应用程序，从小型独立项目到大型企业级系统。  核心思想：PostgreSQL 不仅是一个关系型数据库，还融合了面向对象的特性，提供强大的数据完整性保证（ACID），并采用先进的并发控制机制（MVCC），以支持高并发读写和复杂的业务逻辑。   一、核心概念1.1 ACID 特性PostgreSQL 严格遵循事务的 ACID 特性，确保数据的可靠性和完整性。  原子性 (Atomicity)：一个事务中的所有操作，要么全部成功，要么全部失败回滚。事务是不可分割的最小工作单元。 一致性 (Consistency)：事务完成后，数据库必须从一个一致状态转换到另一个一致状态。所...</div></div></div></a><a class="pagination-related" href="/1a4448ff69c2/" title="PostgreSQL 常用数据类型详解：底层存储、选型权衡与工程避坑"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-09.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-08</div><div class="info-item-2">PostgreSQL 常用数据类型详解：底层存储、选型权衡与工程避坑</div></div><div class="info-2"><div class="info-item-1"> PostgreSQL 数据类型系统是一套高度可扩展的强类型体系：每种类型不仅定义了数据的合法值域、运算语义与输入输出格式，还直接决定行记录在磁盘页（8 KiB Page）中的字节布局、内存对齐（Alignment）、索引支持（B-tree &#x2F; GIN &#x2F; GiST）与 TOAST 压缩策略。合理的类型选型同时影响数据正确性、存储密度与查询吞吐。  核心认知：PostgreSQL 中的数据类型并非简单的“列标签”。 例如 timestamptz 内部并不存储时区、varchar(n) 与 text 底层共享完全相同的存储引擎、jsonb 与 json 的性能差异源自写入期解析与索引能力。理解底层表示是避免数据库隐性 Bug 与性能瓶颈的前提。   一、核心概念与底层存储机制1.1 关键概念定义 定长类型与变长类型（Fixed-Length vs. varlena）：integer、bigint、boolean、uuid 等属于定长类型，在元组（Tuple）中占据固定字节数；text、varchar、jsonb、bytea、numeric、数组等属于变长类型（V...</div></div></div></a><a class="pagination-related" href="/89df00bae124/" title="通过 PostgreSQL 触发器设计可靠的消息队列"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-12.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-09</div><div class="info-item-2">通过 PostgreSQL 触发器设计可靠的消息队列</div></div><div class="info-2"><div class="info-item-1"> PostgreSQL 作为一款功能强大的关系型数据库管理系统 (RDBMS)，其事务特性、数据持久性以及对并发处理的良好支持，使其在特定场景下能够被用来构建可靠的消息队列。虽然专用的消息队列系统（如 Kafka, RabbitMQ, Redis Streams）在吞吐量、扩展性和复杂路由方面表现更优，但对于中低流量、对事务一致性要求高，且希望复用现有数据库基础设施的应用而言，使用 PostgreSQL 触发器和 LISTEN/NOTIFY 机制实现消息队列是一种可行且成本效益高的方案。本文将详细探讨如何利用 PostgreSQL 的核心特性来设计一个具备事务保障和至少一次交付能力的消息队列。  核心思想：利用 PostgreSQL 的事务性写入确保消息的原子性入队，通过 AFTER INSERT 触发器结合 NOTIFY 机制实现对新增消息的即时通知，同时消费者利用 SELECT FOR UPDATE SKIP LOCKED 在事务中安全地获取并处理消息，最终通过事务提交或回滚来保证消息的至少一次交付。   一、背景与动机在分布式系统中，消息队列是实现服务解耦、异步通信和流量削...</div></div></div></a><a class="pagination-related" href="/3f1235780eb1/" title="PostgreSQL 索引详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-18.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-04-07</div><div class="info-item-2">PostgreSQL 索引详解</div></div><div class="info-2"><div class="info-item-1"> PostgreSQL 索引 是一种特殊的查找表，数据库搜索引擎用它来加速数据检索。它们是优化数据库查询性能的关键工具，尤其是在处理大量数据时。通过在表中的一列或多列上创建索引，可以显著减少数据库服务器在查找特定数据时需要扫描的数据量，从而提高查询速度。  核心思想：索引通过预先排序或组织表中的数据，创建指向实际数据行的快速查找路径，从而将全表扫描 (Full Table Scan) 转换为高效的索引扫描 (Index Scan)，但代价是增加存储空间和写操作的开销。   一、索引基础概念1.1 什么是索引？可以把数据库索引类比为一本书的目录。当你需要查找书中的某个特定主题时，你会首先查阅目录，而不是从头到尾翻阅整本书。目录（索引）提供了快速定位到相关内容（数据行）的页码（数据物理地址）。 1.2 为什么需要索引？ 加速数据检索：主要目的，尤其对 SELECT 查询中的 WHERE、ORDER BY、GROUP BY、JOIN 子句影响显著。 强制唯一性：唯一索引 (Unique Index) 可以确保表中的某列或多列的组合值是唯一的。 优化排序：如果查询结果需要按索引列排序，数...</div></div></div></a><a class="pagination-related" href="/aacac0039d65/" title="LangChain Chains 深度详解与应用实践"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-22.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-10-30</div><div class="info-item-2">LangChain Chains 深度详解与应用实践</div></div><div class="info-2"><div class="info-item-1"> LangChain 是一个强大的框架，旨在帮助开发者使用大语言模型（LLM）构建端到端的应用程序。在其众多核心模块中，Chains (链) 是最基础也是最重要的概念之一。它允许开发者将多个组件（如 LLM、提示模板、解析器、其他链）以逻辑顺序连接起来，形成一个完整的、可执行的流程，从而实现复杂的任务。  核心思想：Chains 的核心思想是将一系列操作（比如准备提示、调用 LLM、处理输出）串联起来，形成一个连贯的工作流。这使得开发者能够构建超越单一 LLM 调用的复杂应用程序，实现模块化、可组合和可扩展的 AI 应用。   一、为什么需要 Chains？大语言模型 (LLM) 固然强大，但直接调用 LLM 的 API 往往只能解决单一的、相对简单的问题。在实际应用中，我们面临的任务通常更加复杂：  多步骤任务：一个任务可能需要多次调用 LLM，每次调用基于上一次的输出。 输入预处理：可能需要根据用户输入动态地生成 LLM 提示。 输出后处理：LLM 的原始输出可能需要结构化、格式化或进一步处理才能使用。 数据检索：LLM 可能需要结合外部数据源（如数据库、文档）才能给出准确答...</div></div></div></a><a class="pagination-related" href="/8cd637098d6a/" title="Makefile 详解与使用技巧"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-28.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-02-16</div><div class="info-item-2">Makefile 详解与使用技巧</div></div><div class="info-2"><div class="info-item-1"> Makefile 是一个强大的工具，用于自动化管理和编译 C&#x2F;C++ 项目。它通过定义文件之间的依赖关系和生成这些文件的命令，帮助开发者高效地构建应用程序、库等。对于 C&#x2F;C++ 项目而言，Makefile 不仅能简化复杂的编译链接过程，还能实现增量编译，大大提高开发效率。  核心思想：跟踪文件的时间戳，仅重新编译自上次构建以来发生更改的源文件及其依赖项。   一、C&#x2F;C++ 项目构建概述在深入 Makefile 之前，理解 C&#x2F;C++ 代码的构建流程至关重要。一个典型的 C&#x2F;C++ 编译链接过程包括以下四个主要阶段：  预处理 (Preprocessing)：处理器根据预处理指令（如 #include, #define）对源代码进行文本替换，宏展开，并移除注释。生成的文件通常是 .i (C) 或 .ii (C++)。 编译 (Compilation)：编译器将预处理后的代码翻译成汇编代码。此阶段会进行语法分析、类型检查等。生成的文件是 .s。 汇编 (Assembly)：汇编器将汇编代码转换成机器码，生成目标文件 (Objec...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">TeaTang</div><div class="author-info-description"></div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">754</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">275</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/teatang"><i class="fab fa-github"></i><span>GitHub主页</span></a><div class="card-info-social-icons"><a class="social-icon" href="mailto:tea.tang1211@gmail.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">网站更多功能即将上线，敬请期待！</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E6%A0%B8%E5%BF%83%E6%A6%82%E5%BF%B5%E4%B8%8E%E5%9F%BA%E7%A1%80%E5%AE%9A%E4%BD%8D"><span class="toc-text">一、核心概念与基础定位</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-1-%E5%85%B3%E9%94%AE%E6%A6%82%E5%BF%B5%E5%AE%9A%E4%B9%89"><span class="toc-text">1.1 关键概念定义</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-2-%E4%BB%80%E4%B9%88%E6%97%B6%E5%80%99%E9%80%89-pgvector%EF%BC%8C%E4%BB%80%E4%B9%88%E6%97%B6%E5%80%99%E4%B8%8A%E4%B8%93%E7%94%A8%E5%90%91%E9%87%8F%E5%BA%93%EF%BC%9F"><span class="toc-text">1.2 什么时候选 pgvector，什么时候上专用向量库？</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E5%90%91%E9%87%8F%E6%95%B0%E6%8D%AE%E7%B1%BB%E5%9E%8B%E4%B8%8E%E5%BA%95%E5%B1%82%E5%AD%98%E5%82%A8%E5%B8%83%E5%B1%80"><span class="toc-text">二、向量数据类型与底层存储布局</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E8%B7%9D%E7%A6%BB%E5%BA%A6%E9%87%8F%E3%80%81%E6%93%8D%E4%BD%9C%E7%AC%A6%E4%B8%8E%E5%BD%92%E4%B8%80%E5%8C%96%E7%AD%89%E4%BB%B7%E6%80%A7"><span class="toc-text">三、距离度量、操作符与归一化等价性</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E5%BD%92%E4%B8%80%E5%8C%96%E5%90%91%E9%87%8F%E4%BD%BF%E7%94%A8-%E8%B4%9F%E5%86%85%E7%A7%AF%E6%9C%80%E5%BF%AB%EF%BC%9F"><span class="toc-text">为什么归一化向量使用 &lt;#&gt; 负内积最快？</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E6%A0%B8%E5%BF%83%E7%B4%A2%E5%BC%95%E5%8E%9F%E7%90%86%EF%BC%9AIVFFlat-vs-HNSW"><span class="toc-text">四、核心索引原理：IVFFlat vs HNSW</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-%E4%B8%A4%E7%A7%8D%E7%B4%A2%E5%BC%95%E6%9C%BA%E5%88%B6%E5%85%A8%E9%9D%A2%E5%AF%B9%E6%AF%94"><span class="toc-text">4.1 两种索引机制全面对比</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-%E5%85%B3%E9%94%AE%E6%9E%84%E5%BB%BA%E4%B8%8E%E6%9F%A5%E8%AF%A2%E5%8F%82%E6%95%B0"><span class="toc-text">4.2 关键构建与查询参数</span></a><ol class="toc-child"><li class="toc-item toc-level-4"><a class="toc-link" href="#%EF%BC%881%EF%BC%89HNSW%EF%BC%88%E6%8E%A8%E8%8D%90%E9%BB%98%E8%AE%A4%E9%80%89%E6%8B%A9%EF%BC%89"><span class="toc-text">（1）HNSW（推荐默认选择）</span></a></li><li class="toc-item toc-level-4"><a class="toc-link" href="#%EF%BC%882%EF%BC%89IVFFlat%EF%BC%88%E9%80%82%E5%90%88%E5%86%85%E5%AD%98%E7%B4%A7%E7%BC%BA%E4%B8%94%E6%95%B0%E6%8D%AE%E7%9B%B8%E5%AF%B9%E9%9D%99%E6%80%81%E7%9A%84%E6%89%B9%E9%87%8F%E5%BA%93%EF%BC%89"><span class="toc-text">（2）IVFFlat（适合内存紧缺且数据相对静态的批量库）</span></a></li></ol></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E7%94%9F%E4%BA%A7%E6%A0%B8%E5%BF%83%E8%BF%9B%E9%98%B6%E7%89%B9%E6%80%A7"><span class="toc-text">五、生产核心进阶特性</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-%E7%A0%B4%E8%A7%A3%E6%9D%A1%E4%BB%B6%E8%BF%87%E6%BB%A4%E9%9A%BE%E9%A2%98%EF%BC%9AIterative-Index-Scans%EF%BC%88pgvector-0-8-0-%EF%BC%89"><span class="toc-text">5.1 破解条件过滤难题：Iterative Index Scans（pgvector 0.8.0+）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-%E4%BA%8C%E5%80%BC%E9%87%8F%E5%8C%96%E7%B2%97%E6%8E%92-%E7%B2%BE%E7%A1%AE%E9%87%8D%E6%8E%92%EF%BC%88Binary-Quantization-Rerank%EF%BC%89"><span class="toc-text">5.2 二值量化粗排 + 精确重排（Binary Quantization + Rerank）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-%E6%B7%B7%E5%90%88%E6%A3%80%E7%B4%A2%EF%BC%88Hybrid-Search%EF%BC%89%EF%BC%9Atsvector-pgvector-RRF"><span class="toc-text">5.3 混合检索（Hybrid Search）：tsvector + pgvector + RRF</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E6%80%A7%E8%83%BD%E8%B0%83%E4%BC%98%E3%80%81%E8%BF%90%E7%BB%B4%E4%B8%8E%E5%B8%B8%E8%A7%81%E9%81%BF%E5%9D%91%E6%B8%85%E5%8D%95"><span class="toc-text">六、性能调优、运维与常见避坑清单</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-%E7%94%9F%E4%BA%A7%E5%8F%82%E6%95%B0%E5%9F%BA%E7%BA%BF"><span class="toc-text">6.1 生产参数基线</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-%E9%AB%98%E9%A2%91%E9%81%BF%E5%9D%91%E9%80%9F%E6%9F%A5%E8%A1%A8"><span class="toc-text">6.2 高频避坑速查表</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">七、总结</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-13.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"/></a><div class="content"><a class="title" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景">黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景</a><time datetime="2026-11-19T22:24:00.000Z" title="发表于 2026-11-20 06:24:00">2026-11-20</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-21.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Rust GPUI 架构解析与高性能原生 GUI 研发指南"/></a><div class="content"><a class="title" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南">Rust GPUI 架构解析与高性能原生 GUI 研发指南</a><time datetime="2026-10-27T22:24:00.000Z" title="发表于 2026-10-28 06:24:00">2026-10-28</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-17.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"/></a><div class="content"><a class="title" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入">Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入</a><time datetime="2026-10-25T22:24:00.000Z" title="发表于 2026-10-26 06:24:00">2026-10-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-26.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark SQL 核心原理解析与实战操作指南"/></a><div class="content"><a class="title" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南">Apache Spark SQL 核心原理解析与实战操作指南</a><time datetime="2026-10-23T22:24:00.000Z" title="发表于 2026-10-24 06:24:00">2026-10-24</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-27.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark (Scala) 核心接口与算子深度解析"/></a><div class="content"><a class="title" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析">Apache Spark (Scala) 核心接口与算子深度解析</a><time datetime="2026-10-21T22:24:00.000Z" title="发表于 2026-10-22 06:24:00">2026-10-22</time></div></div></div></div></div></div></main><footer id="footer" style="background-image: url(/img/cover/default_cover-19.jpg);"><div class="footer-flex"><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">我的轨迹</div><div class="footer-flex-content"><a href="/archives/2023/" target="_blank" title="🆕 2023">🆕 2023</a><a href="/archives/2024/" target="_blank" title="🆒 2024">🆒 2024</a><a href="/archives/2025/" target="_blank" title="👨‍👩‍👦 2025">👨‍👩‍👦 2025</a><a href="/archives/2026/" target="_blank" title="🆙 2026">🆙 2026</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">维度</div><div class="footer-flex-content"><a href="/categories/" target="_blank" title="📁 分类">📁 分类</a><a href="/tags/" target="_blank" title="🔖 标签">🔖 标签</a><a href="/categories/" target="_blank" title="📽️ 时间线">📽️ 时间线</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">其他</div><div class="footer-flex-content"><a href="/shuoshuo" target="_blank" title="💬 说说">💬 说说</a></div></div></div></div><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2023 - 2026 By TeaTang</span><span class="framework-info"><span class="footer-separator">|</span><span>框架 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://hexo.io">Hexo</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.7.3"></script><script src="/js/main.js?v=5.7.3"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload@19.1.3/dist/lazyload.iife.min.js"></script><div class="js-pjax"><script>(() => {
+  const changeScriptToMath = article => {
+    article.querySelectorAll('script[type^="math/tex"]').forEach(el => {
+      const display = /mode=display/.test(el.type)
+      const node = document.createElement(display ? 'div' : 'span')
+      node.textContent = display
+        ? `$$${el.textContent}$$`
+        : `$${el.textContent}$`
+      el.parentNode.replaceChild(node, el)
+    })
+  }
+
+  const loadMathjax = () => {
+    const article = document.getElementById('article-container')
+    if (!article || article.querySelector('.hbe-container')) return
+    changeScriptToMath(article)
+
+    if (!window.MathJax) {
+      window.MathJax = {
+        loader: {
+          load: [
+            // Four font extension packages (optional)
+            //- '[tex]/bbm',
+            //- '[tex]/bboldx',
+            //- '[tex]/dsfont',
+            '[tex]/mhchem',
+            'ui/lazy'
+          ],
+          paths: {
+            'mathjax-newcm': '[mathjax]/../@mathjax/mathjax-newcm-font',
+
+            //- // Four font extension packages (optional)
+            //- 'mathjax-bbm-extension': '[mathjax]/../@mathjax/mathjax-bbm-font-extension',
+            //- 'mathjax-bboldx-extension': '[mathjax]/../@mathjax/mathjax-bboldx-font-extension',
+            //- 'mathjax-dsfont-extension': '[mathjax]/../@mathjax/mathjax-dsfont-font-extension',
+            'mathjax-mhchem-extension': '[mathjax]/../@mathjax/mathjax-mhchem-font-extension'
+          }
+        },
+        output: {
+          font: 'mathjax-newcm',
+        },
+        tex: {
+          inlineMath: [['$', '$'], ['\\(', '\\)']],
+          tags: 'none',
+          packages: {
+            '[+]': [
+              'mhchem'
+            ]
+          }
+        },
+        chtml: {
+          scale: 1.1
+        },
+        options: {
+          lazyMargin: '200px',
+          enableMenu: true,
+          menuOptions: {
+            settings: {
+              enrich: false  // Turn off Braille and voice narration text automatic generation
+            }
+          },
+        }
+      }
+
+      const script = document.createElement('script')
+      script.src = 'https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-mml-chtml.min.js'
+      script.id = 'MathJax-script'
+      script.async = true
+      document.head.appendChild(script)
+    } else {
+      MathJax.typesetClear()
+      MathJax.typesetPromise([ article ])
+    }
+  }
+
+  btf.addGlobalFn('encrypt', loadMathjax, 'mathjax')
+  if (window.pjax) loadMathjax()
+  else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadMathjax)
+  else loadMathjax()
+})()</script><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}<\/body><\/html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (false) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@12.4.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (theme in value) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const destroyChart = canvas => {
+    const chart = canvas && window.Chart && Chart.getChart(canvas)
+    if (chart) chart.destroy()
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, destroy its chart and remove it to avoid rendering duplicates
+      if (existingCanvas) {
+        destroyChart(existingCanvas)
+        existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Destroy all charts before navigating away to avoid leaks
+  btf.addGlobalFn('pjaxSendOnce', () => {
+    document.querySelectorAll('.chartjs-wrap canvas').forEach(destroyChart)
+  }, 'chartjs')
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/btf.js"></script><script data-pjax src="/self/wordcloud.js"></script><canvas class="fireworks" mobile="false"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/fireworks.min.js"></script><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-ribbon.min.js" size="40" alpha="0.4" zIndex="1000" mobile="false" data-click="ture"></script><script id="canvas_nest" defer="defer" color="0,200,200" opacity="0.7" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js" defer="defer"></script><script>document.addEventListener('DOMContentLoaded', () => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([data-fancybox])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: false,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => {
+      try {
+        fn()
+      } catch (err) {
+        console.debug('Pjax callback failed:', err)
+      }
+    })
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      if (!item.parentNode) return
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || ''
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    const responseURL = e.request && e.request.responseURL
+    if (e.request && e.request.status === 404) {
+      true
+        ? pjax.loadUrl('/404.html')
+        : responseURL && (window.location.href = responseURL)
+    } else if (responseURL) {
+      window.location.href = responseURL
+    }
+  })
+})</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章" type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.7.3"></script></div></div></body></html>

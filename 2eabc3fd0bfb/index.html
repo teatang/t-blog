@@ -1,0 +1,1074 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>LangGraph 底层引擎 Pregel 详解：BSP 超步模型、Channel 机制与容错架构 | 1024 维度</title><meta name="author" content="TeaTang"><meta name="copyright" content="TeaTang"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="Pregel（在 LangGraph 中表现为 langgraph.pregel.Pregel） 是 LangGraph 的底层图执行运行时引擎。其理论灵感源于 Google 2010 年提出的 Pregel 图计算框架与 Leslie Valiant 的 BSP（Bulk Synchronous Parallel，整体同步并行）模型，并在工程上融合了 Apache Beam 的 Channel">
+<meta property="og:type" content="article">
+<meta property="og:title" content="LangGraph 底层引擎 Pregel 详解：BSP 超步模型、Channel 机制与容错架构">
+<meta property="og:url" content="https://blog.tbf1211.xx.kg/2eabc3fd0bfb/index.html">
+<meta property="og:site_name" content="1024 维度">
+<meta property="og:description" content="Pregel（在 LangGraph 中表现为 langgraph.pregel.Pregel） 是 LangGraph 的底层图执行运行时引擎。其理论灵感源于 Google 2010 年提出的 Pregel 图计算框架与 Leslie Valiant 的 BSP（Bulk Synchronous Parallel，整体同步并行）模型，并在工程上融合了 Apache Beam 的 Channel">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-22.jpg">
+<meta property="article:published_time" content="2026-02-12T22:24:00.000Z">
+<meta property="article:modified_time" content="2026-12-31T15:15:50.654Z">
+<meta property="article:author" content="TeaTang">
+<meta property="article:tag" content="AI">
+<meta property="article:tag" content="LLM">
+<meta property="article:tag" content="2026">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://blog.tbf1211.xx.kg/img/cover/default_cover-22.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "LangGraph 底层引擎 Pregel 详解：BSP 超步模型、Channel 机制与容错架构",
+  "url": "https://blog.tbf1211.xx.kg/2eabc3fd0bfb/",
+  "image": "https://blog.tbf1211.xx.kg/img/cover/default_cover-22.jpg",
+  "datePublished": "2026-02-12T22:24:00.000Z",
+  "dateModified": "2026-12-31T15:15:50.654Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "TeaTang",
+      "url": "https://blog.tbf1211.xx.kg"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon-1.ico"><link rel="canonical" href="https://blog.tbf1211.xx.kg/2eabc3fd0bfb/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//fonts.googleapis.com" crossorigin=""/><meta name="google-site-verification" content="NdIUXAOVyGnnBhcrip0ksCawbdAzT0hlBZDE9u4jx6k"/><meta name="msvalidate.01" content="567E47D75E8DCF1282B9623AD914701E"/><meta name="baidu-site-verification" content="code-pE5rnuxcfD"/><link rel="stylesheet" href="/css/index.css?v=5.7.3"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const hour = new Date().getHours()
+          const start = 6
+          const end = 7
+          const isNight =
+            start < end
+                ? hour < start || hour >= end
+                : hour >= start || hour < end
+          if (theme === undefined) isNight ? activateDarkMode() : activateLightMode()
+          else theme === 'light' ? activateLightMode() : activateDarkMode()
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Titillium+Web&amp;display=swap" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":false,"top_n_per_article":1,"unescape":false,"pagination":{"enable":true,"hitsPerPage":8},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":400,"highlightFullpage":true,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: true,
+    post: true
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: {"limitCount":150,"languages":{"author":"作者: TeaTang","link":"链接: ","source":"来源: 1024 维度","info":"著作权归作者所有。商业转载请联系作者获得授权，非商业转载请注明出处。"}},
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.1/dist/infinitegrid.min.js',
+    buttonText: '加载更多',
+    errorText: '画廊加载失败'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: true,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'LangGraph 底层引擎 Pregel 详解：BSP 超步模型、Channel 机制与容错架构',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="preconnect" href="https://jsd.012700.xyz"><link href="/self/btf.css" rel="stylesheet"><meta name="generator" content="Hexo 7.3.0"><link rel="alternate" href="/atom.xml" title="1024 维度" type="application/atom+xml">
+</head><body><script>window.__TAG_DATA__={"2023":198,"2024":195,"2025":239,"2026":116,"Python":49,"Rust":25,"REALITY":1,"AS4837/AS9929":1,"Docker":11,"微服务":3,"科学计算":1,"Pinia":2,"电影":3,"编码解码":2,"ETH":4,"AEAD":1,"CN2":1,"游戏技术":1,"React":8,"Monorepo":2,"提示词":1,"数据库":8,"GUI":1,"Trojan":1,"心理学":2,"MySQL":4,"Gin":1,"限流算法":1,"JavaScript":49,"Hyper-V":2,"医学知识":24,"名著":6,"比特币":1,"ANN":5,"开发框架":1,"Transformer":1,"Lean":1,"代码生成":7,"ESP32单片机":10,"中间件":10,"编程规范":2,"艺术":11,"前端技术":95,"Metasploit":3,"LangChain":12,"NIO":3,"消息队列":1,"分布式":1,"Node.js":10,"OAuth2.0":1,"Scala":5,"Pandas":1,"DHCP":1,"分布式系统":12,"儿童教育":7,"VLESS":3,"随机数":2,"gRPC":1,"网络协议":41,"Netlify":1,"HTMX":1,"虚拟机":3,"CI/CD":20,"爬虫":2,"网络编程":1,"防火墙":3,"Requests":1,"Electron":1,"Serverless":14,"文件系统":4,"内存泄漏":4,"SQL":1,"指针":1,"TLS":5,"数据结构":18,"UUID":2,"计算机视觉":8,"Flutter":1,"XPath":1,"Cloudflare":3,"网络爬虫":2,"WSL2":1,"Shell":5,"UDP":3,"硬件相关":7,"网络技术":38,"算法":9,"桌面开发":3,"Web3.0":13,"TanStackQuery":1,"Three.js":2,"NumPy":2,"CMI":1,"云服务":18,"Hysteria2":2,"模板引擎":2,"Vercel":4,"英语学习":18,"JDBC":3,"数据监控":5,"Arduino":3,"协程":1,"SQLite":2,"图像处理":1,"重放攻击":1,"Msfvenom":1,"Vue":11,"闭包":4,"编码规范":32,"PayFi":2,"项目构建":31,"API":3,"NAT":1,"Linux":26,"游戏开发":5,"音乐":11,"开源协议":1,"Web":7,"依赖注入":1,"CSS":9,"HTTPS":2,"Web影音":5,"Server":5,"异步编程":7,"设计模式":2,"反盗版":1,"Promise":6,"WebGL":4,"匹配模式":1,"产后知识":12,"元编程":3,"Grafana":3,"KCP":1,"帧率":1,"Lint":4,"信息技术":2,"GitHub":3,"Windows":9,"RPC":2,"NAS":6,"BaaS":1,"乐理":11,"Web技术":17,"原型链":1,"RAG":6,"Prompt":1,"SOCKS5":1,"Kubernetes":1,"macOS":20,"TypeScript":12,"开发工具":37,"Spring":2,"循环依赖":2,"数学":4,"移动开发":5,"浏览器扩展":1,"Pydantic":1,"加密算法":12,"网络设备":3,"泛型":6,"对称加密":3,"WebSocket":2,"疫苗":3,"并发编程":14,"代码质量":4,"现代医学":5,"Golang":83,"Solr":3,"符号语法":4,"身份认证":4,"负载均衡":2,"渗透测试":5,"构图":2,"哈希表":3,"HLS":3,"TailwindCSS":1,"认证":1,"Sass":1,"区块链":13,"Unicode":2,"Nginx":2,"PHP":8,"进程管理":3,"去中心化":13,"Cron":2,"拥塞控制算法":1,"PostCSS":1,"几何":2,"大数据":1,"LLM":43,"Prometheus":4,"向量":14,"电子元件":6,"逆向工程":2,"Ubuntu":1,"非对称加密":1,"程序设计":110,"哈希算法":3,"Shadowsocks":1,"Loki":2,"编程范式":14,"嵌入式系统":32,"GDScript":3,"测试":8,"Next.js":3,"硬件协议":6,"传统医学":2,"源码分析":1,"Beautiful Soup":1,"AWS":1,"HTTP":7,"C/C++":2,"硬件编程":32,"编程语法":24,"学习技巧":5,"P2P":1,"Vite":2,"Telegram":1,"ORM":7,"WebDAV":1,"Godot":3,"NoSQL":1,"TCP":2,"日志":1,"Markdown":4,"lxml":1,"RTSP":1,"log":1,"WebAssembly":1,"XML":1,"计算机网络":130,"世纪难题":1,"代理协议":15,"Redis":4,"Stylus":1,"HTML":7,"Gateway":1,"命令行":15,"编程技巧":7,"TCP/IP":1,"ESP-IDF":2,"RAID":2,"FRP":1,"身份验证":1,"Axios":1,"Git":11,"Ai":1,"GC":5,"cache":2,"PostgreSQL":6,"包管理":8,"数据处理":2,"数据校验":3,"AI":63,"VMess":1,"性能优化":2,"装饰器":1,"DNS":1,"Makefile":3,"函数式编程":5,"语言版本":6,"OpenCV":1,"网络安全":24,"容器技术":5,"简谱":3,"goroutine":16,"TUIC":1,"单词记忆":18,"WebView":1,"STUN":1,"Less":1,"跨域":1,"JVM":2,"Java":40,"TresJS":1};</script><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">754</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">275</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg fixed" id="page-header" style="background-image: url(/img/cover/default_cover-22.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">1024 维度</span></a><a class="nav-page-title" href="/"><span class="site-name">LangGraph 底层引擎 Pregel 详解：BSP 超步模型、Channel 机制与容错架构</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 我的轨迹</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/archives/2023/"><i class="fa-fw fa-solid fa-bug"></i><span> 2023</span></a></li><li><a class="site-page child" href="/archives/2024/"><i class="fa-fw fa-solid fa-code"></i><span> 2024</span></a></li><li><a class="site-page child" href="/archives/2025/"><i class="fa-fw fa-solid fa-network-wired"></i><span> 2025</span></a></li><li><a class="site-page child" href="/archives/2026/"><i class="fa-fw fa-solid fa-code-branch"></i><span> 2026</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fa-solid fa-calendar-days"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/shuoshuo"><i class="fa-fw fas fa-comment"></i><span> 说说</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">LangGraph 底层引擎 Pregel 详解：BSP 超步模型、Channel 机制与容错架构</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-02-12T22:24:00.000Z" title="发表于 2026-02-13 06:24:00">2026-02-13</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/AI/">AI</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/AI/%E5%BC%80%E5%8F%91%E6%A1%86%E6%9E%B6/">开发框架</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">4104</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>17 分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p><strong>Pregel（在 LangGraph 中表现为 <code>langgraph.pregel.Pregel</code>）</strong> 是 LangGraph 的底层图执行运行时引擎。其理论灵感源于 <strong>Google 2010 年提出的 Pregel 图计算框架</strong>与 Leslie Valiant 的 <strong>BSP（Bulk Synchronous Parallel，整体同步并行）模型</strong>，并在工程上融合了 <strong>Apache Beam 的 Channel&#x2F;Actor 通信语义</strong>。它通过“<strong>超步（Superstep）+ 通道（Channel）+ 检查点（Checkpoint）</strong>”三元架构，原生支持循环状态图、确定性并发归约、断点续跑（Human-in-the-Loop）与时间旅行调试。</p>
+</blockquote>
+<div class="note info flat"><p>核心认知：<strong><code>StateGraph</code> 只是编译器前端，<code>Pregel</code> 才是真正的执行引擎。</strong> 当开发者调用 <code>graph.compile()</code> 时，LangGraph 会将 <code>StateGraph</code> 中声明的 Schema、节点、普通边与条件边**编译（Lower）**为一个由 <code>Actor</code> 与 <code>Channel</code> 组成的 <code>Pregel</code> 实例。所有流式输出、并发控制、持久化与恢复行为，本质上都由 Pregel 主循环驱动。</p>
+</div>
+<hr>
+<h2 id="一、理论起源与核心概念定义"><a href="#一、理论起源与核心概念定义" class="headerlink" title="一、理论起源与核心概念定义"></a>一、理论起源与核心概念定义</h2><h3 id="1-1-与-Google-原版-Pregel-的异同"><a href="#1-1-与-Google-原版-Pregel-的异同" class="headerlink" title="1.1 与 Google 原版 Pregel 的异同"></a>1.1 与 Google 原版 Pregel 的异同</h3><p>Google 原版 Pregel 面向分布式大规模静态图计算（如 PageRank），采用**以顶点为中心（Vertex-Centric）**的直接消息传递模型：顶点 $v$ 在超步 $t$ 中直接向目标顶点 $u$ 的收件箱投递消息。LangGraph 对这一模型做了面向 <strong>Agent 状态编排</strong>的关键改造：</p>
+<table>
+<thead>
+<tr>
+<th align="left">对比维度</th>
+<th align="left">Google 原版 Pregel</th>
+<th align="left">LangGraph Pregel 引擎</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>执行目标</strong></td>
+<td align="left">大规模图算法（PageRank、最短路径）</td>
+<td align="left">有状态、可循环、可中断的 AI Agent 工作流</td>
+</tr>
+<tr>
+<td align="left"><strong>通信解耦</strong></td>
+<td align="left">顶点直接向目标顶点发消息</td>
+<td align="left"><strong>基于命名 Channel（通道）的发布-订阅模型</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>状态载体</strong></td>
+<td align="left">顶点本地值 + 边权重</td>
+<td align="left">强类型 <code>BaseChannel</code>（支持 Reducer、队列、屏障）</td>
+</tr>
+<tr>
+<td align="left"><strong>拓扑动态性</strong></td>
+<td align="left">支持增删顶点&#x2F;边</td>
+<td align="left">静态注册节点 + 运行期通过 <code>Send</code> &#x2F; <code>Command</code> 动态派发任务</td>
+</tr>
+<tr>
+<td align="left"><strong>容错机制</strong></td>
+<td align="left">定期异步 Checkpoint 全体重启</td>
+<td align="left"><strong>每超步原子 Checkpoint + <code>pending_writes</code> 局部增量恢复</strong></td>
+</tr>
+</tbody></table>
+<h3 id="1-2-关键概念定义"><a href="#1-2-关键概念定义" class="headerlink" title="1.2 关键概念定义"></a>1.2 关键概念定义</h3><ul>
+<li><strong>BSP 模型（Bulk Synchronous Parallel）</strong>：一种将并发计算划分为一系列离散全局同步阶段（超步）的并行计算模型。同一阶段内各计算单元相互隔离、并行执行；阶段边界通过全局屏障（Barrier）完成通信提交与状态同步。</li>
+<li><strong>Superstep（超步）</strong>：Pregel 调度的最小逻辑时间单位（记为 $s &#x3D; 0, 1, 2, \dots$）。每个超步严格遵循 <strong>Plan → Execute → Update</strong> 三阶段协议。</li>
+<li><strong>Actor（<code>PregelNode</code> &#x2F; 节点）</strong>：封装具体业务逻辑的计算单元（LLM 调用、工具执行、路由函数等）。每个 Actor 声明自己<strong>订阅（Trigger）哪些输入 Channel</strong> 以及计算完成后<strong>向哪些输出 Channel 写入更新</strong>。</li>
+<li><strong>Channel（<code>BaseChannel</code> &#x2F; 通道）</strong>：连接 Actor 的状态容器与通信管道。Channel 决定了两件核心语义：<strong>（1）状态在超步之间如何保留或清空；（2）同一超步内多个 Actor 并发写入同一通道时如何归约或报错。</strong></li>
+<li><strong>Channel Version 与 <code>versions_seen</code></strong>：每个 Channel 维护单调递增的版本号；每个 Actor 记录自己上次执行时观测到的各输入通道版本号。这是 Pregel <strong>精确判断下一超步应激活哪些节点</strong>的唯一数学依据。</li>
+<li><strong>Checkpoint（检查点）</strong>：在每个超步 Update 阶段结束时持久化的一份不可变全局状态快照，包含当前所有 Channel 值、<code>channel_versions</code> 与各节点的 <code>versions_seen</code>。</li>
+<li><strong>Pending Writes（挂起写入）</strong>：当某个超步内部分 Actor 执行成功而另一些 Actor 失败或触发中断时，已成功 Actor 产出的通道写入会被单独暂存至检查点存储中，确保恢复重跑时<strong>不重复执行已成功节点</strong>。</li>
+</ul>
+<hr>
+<h2 id="二、核心执行模型：三阶段超步（Superstep）"><a href="#二、核心执行模型：三阶段超步（Superstep）" class="headerlink" title="二、核心执行模型：三阶段超步（Superstep）"></a>二、核心执行模型：三阶段超步（Superstep）</h2><div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TB
+    Init[&quot;输入写入 (Input Channels)&lt;br&#x2F;&gt;推进 channel_versions&quot;] --&gt; Plan
+
+    subgraph Loop[&quot;Pregel 主循环（单次 Superstep s）&quot;]
+        Plan[&quot;1. Plan（规划阶段）&lt;br&#x2F;&gt;对比 channel_versions &gt; versions_seen&lt;br&#x2F;&gt;收集本轮激活的 Actors + PUSH(Send) 任务&quot;]
+        Plan --&gt; HasTasks{&quot;存在待执行任务？&quot;}
+        HasTasks --&gt;|&quot;否&quot;| Done[&quot;结束执行（返回输出通道快照）&quot;]
+        HasTasks --&gt;|&quot;是&quot;| Exec[&quot;2. Execute（隔离并行执行）&lt;br&#x2F;&gt;并发运行本轮所有 Actors&lt;br&#x2F;&gt;仅读取本超步起始的冻结快照&lt;br&#x2F;&gt;所有写入缓冲至 pending_writes&quot;]
+        Exec --&gt; Update[&quot;3. Update（原子提交阶段）&lt;br&#x2F;&gt;按确定性顺序对每个 Channel 调用 update(writes)&lt;br&#x2F;&gt;递增 channel_versions、更新 versions_seen&lt;br&#x2F;&gt;持久化 Checkpoint&quot;]
+        Update --&gt; CheckLimit{&quot;step &lt;&#x3D; recursion_limit ?&quot;}
+    end
+
+    CheckLimit --&gt;|&quot;是&quot;| Plan
+    CheckLimit --&gt;|&quot;否&quot;| Err[&quot;抛出 GraphRecursionError&quot;]
+  </pre></div>
+
+<h3 id="2-1-触发条件的形式化定义"><a href="#2-1-触发条件的形式化定义" class="headerlink" title="2.1 触发条件的形式化定义"></a>2.1 触发条件的形式化定义</h3><p>设图中的 Actor 集合为 $V$，Channel 集合为 $C$。每个 Actor $v \in V$ 声明其触发通道集合 $T(v) \subseteq C$。在超步 $s$ 开始的 <strong>Plan</strong> 阶段，系统维护两个版本映射：</p>
+<ul>
+<li>全局通道当前版本：$ver_s(c)$</li>
+<li>Actor $v$ 上次执行时记录的已见版本：$seen_s(v, c)$</li>
+</ul>
+<p>则常规拉取式任务（<strong>PULL</strong>）在超步 $s$ 被激活的充要条件为：</p>
+<p>$$\text{Active}_s(v) \iff \exists, c \in T(v) \quad \text{s.t.} \quad ver_s(c) &gt; seen_s(v, c)$$</p>
+<p>此外，当上一超步的某个节点通过 <strong><code>Send(node, payload)</code></strong> 显式发起动态派发时，会直接生成携带独立局部载荷的推送式任务（<strong>PUSH</strong>），与 PULL 任务共同组成当前超步的并发执行集合。</p>
+<h3 id="2-2-为什么同超步内必须“读写隔离”？"><a href="#2-2-为什么同超步内必须“读写隔离”？" class="headerlink" title="2.2 为什么同超步内必须“读写隔离”？"></a>2.2 为什么同超步内必须“读写隔离”？</h3><p>在 <strong>Execute</strong> 阶段，所有被激活的 Actor 共享的是<strong>超步 $s$ 开始时刻的 Channel 只读视图</strong>。假设节点 A 和节点 B 在超步 $s$ 中同时并发执行：</p>
+<ul>
+<li>节点 A 对状态字段 <code>messages</code> 的写入<strong>不会</strong>在超步 $s$ 内被节点 B 看到；</li>
+<li>所有节点的写入都被缓冲为 <code>(channel_name, value)</code> 列表，直到<strong>所有节点执行完毕</strong>（或达到全局同步屏障），才在 <strong>Update</strong> 阶段一次性调用对应 Channel 的 <code>update(values)</code> 方法合并生效。</li>
+</ul>
+<p>这一设计的工程价值非常显著：</p>
+<ol>
+<li><strong>消除数据竞争（Race Condition）</strong>：节点的执行输出只取决于超步起始快照，不受操作系统线程调度快慢的影响；</li>
+<li><strong>保证图语义可推理性</strong>：即便图中包含并行分支，状态演化始终是严格分步、离散可追踪的；</li>
+<li><strong>奠定原子 Checkpoint 基础</strong>：每当 Update 完成，整个系统的状态边界完全一致，无“写了一半的脏快照”。</li>
+</ol>
+<h3 id="2-3-最小可运行参考模型（Python）"><a href="#2-3-最小可运行参考模型（Python）" class="headerlink" title="2.3 最小可运行参考模型（Python）"></a>2.3 最小可运行参考模型（Python）</h3><p>以下纯 Python 精简模型直接复刻了 LangGraph Pregel 核心的 <strong>版本判定、隔离快照、缓冲写入与原子提交</strong> 逻辑：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br><span class="line">77</span><br><span class="line">78</span><br><span class="line">79</span><br><span class="line">80</span><br><span class="line">81</span><br><span class="line">82</span><br><span class="line">83</span><br><span class="line">84</span><br><span class="line">85</span><br><span class="line">86</span><br><span class="line">87</span><br><span class="line">88</span><br><span class="line">89</span><br><span class="line">90</span><br><span class="line">91</span><br><span class="line">92</span><br><span class="line">93</span><br><span class="line">94</span><br><span class="line">95</span><br><span class="line">96</span><br><span class="line">97</span><br><span class="line">98</span><br><span class="line">99</span><br><span class="line">100</span><br><span class="line">101</span><br><span class="line">102</span><br><span class="line">103</span><br><span class="line">104</span><br><span class="line">105</span><br><span class="line">106</span><br><span class="line">107</span><br><span class="line">108</span><br><span class="line">109</span><br><span class="line">110</span><br><span class="line">111</span><br><span class="line">112</span><br><span class="line">113</span><br><span class="line">114</span><br><span class="line">115</span><br><span class="line">116</span><br><span class="line">117</span><br><span class="line">118</span><br><span class="line">119</span><br><span class="line">120</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">from</span> collections <span class="keyword">import</span> defaultdict</span><br><span class="line"><span class="keyword">from</span> dataclasses <span class="keyword">import</span> dataclass, field</span><br><span class="line"><span class="keyword">from</span> typing <span class="keyword">import</span> Any, Callable</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">BaseChannel</span>:</span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">update</span>(<span class="params">self, values: <span class="built_in">list</span>[<span class="type">Any</span>]</span>) -&gt; <span class="built_in">bool</span>:</span><br><span class="line">        <span class="string">&quot;&quot;&quot;应用本超步全部写入，返回状态是否发生变化（决定是否推进版本号）。&quot;&quot;&quot;</span></span><br><span class="line">        <span class="keyword">raise</span> NotImplementedError</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">get</span>(<span class="params">self</span>) -&gt; <span class="type">Any</span>:</span><br><span class="line">        <span class="keyword">raise</span> NotImplementedError</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">consume</span>(<span class="params">self</span>) -&gt; <span class="built_in">bool</span>:</span><br><span class="line">        <span class="string">&quot;&quot;&quot;超步结束后可选的清理钩子（如 EphemeralValue 阅后即焚）。&quot;&quot;&quot;</span></span><br><span class="line">        <span class="keyword">return</span> <span class="literal">False</span></span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">LastValueChannel</span>(<span class="title class_ inherited__">BaseChannel</span>):</span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">__init__</span>(<span class="params">self, initial: <span class="type">Any</span> = <span class="literal">None</span></span>):</span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">_val</span> = initial</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">update</span>(<span class="params">self, values: <span class="built_in">list</span>[<span class="type">Any</span>]</span>) -&gt; <span class="built_in">bool</span>:</span><br><span class="line">        <span class="keyword">if</span> <span class="keyword">not</span> values:</span><br><span class="line">            <span class="keyword">return</span> <span class="literal">False</span></span><br><span class="line">        <span class="keyword">if</span> <span class="built_in">len</span>(values) &gt; <span class="number">1</span>:</span><br><span class="line">            <span class="keyword">raise</span> ValueError(<span class="string">f&quot;单超步内不允许对 LastValue 并发写入 <span class="subst">&#123;<span class="built_in">len</span>(values)&#125;</span> 次&quot;</span>)</span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">_val</span> = values[<span class="number">0</span>]</span><br><span class="line">        <span class="keyword">return</span> <span class="literal">True</span></span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">get</span>(<span class="params">self</span>) -&gt; <span class="type">Any</span>:</span><br><span class="line">        <span class="keyword">return</span> <span class="variable language_">self</span>.<span class="property">_val</span></span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">BinaryOpChannel</span>(<span class="title class_ inherited__">BaseChannel</span>):</span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">__init__</span>(<span class="params">self, reducer: <span class="type">Callable</span>[[<span class="type">Any</span>, <span class="type">Any</span>], <span class="type">Any</span>], initial: <span class="type">Any</span></span>):</span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">_reducer</span> = reducer</span><br><span class="line">        <span class="variable language_">self</span>.<span class="property">_val</span> = initial</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">update</span>(<span class="params">self, values: <span class="built_in">list</span>[<span class="type">Any</span>]</span>) -&gt; <span class="built_in">bool</span>:</span><br><span class="line">        <span class="keyword">if</span> <span class="keyword">not</span> values:</span><br><span class="line">            <span class="keyword">return</span> <span class="literal">False</span></span><br><span class="line">        <span class="keyword">for</span> v <span class="keyword">in</span> values:</span><br><span class="line">            <span class="variable language_">self</span>.<span class="property">_val</span> = <span class="variable language_">self</span>.<span class="title function_ invoke__">_reducer</span>(<span class="variable language_">self</span>.<span class="property">_val</span>, v)</span><br><span class="line">        <span class="keyword">return</span> <span class="literal">True</span></span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">get</span>(<span class="params">self</span>) -&gt; <span class="type">Any</span>:</span><br><span class="line">        <span class="keyword">return</span> <span class="variable language_">self</span>.<span class="property">_val</span></span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="meta">@dataclass</span></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">Actor</span>:</span><br><span class="line">    name: <span class="built_in">str</span></span><br><span class="line">    triggers: <span class="built_in">list</span>[<span class="built_in">str</span>]</span><br><span class="line">    fn: <span class="type">Callable</span>[[<span class="built_in">dict</span>[<span class="built_in">str</span>, <span class="type">Any</span>]], <span class="built_in">dict</span>[<span class="built_in">str</span>, <span class="type">Any</span>]]</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="meta">@dataclass</span></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">MiniPregel</span>:</span><br><span class="line">    channels: <span class="built_in">dict</span>[<span class="built_in">str</span>, BaseChannel]</span><br><span class="line">    actors: <span class="built_in">list</span>[Actor]</span><br><span class="line">    channel_versions: <span class="built_in">dict</span>[<span class="built_in">str</span>, <span class="built_in">int</span>] = field(default_factory=<span class="keyword">lambda</span>: defaultdict(<span class="built_in">int</span>))</span><br><span class="line">    versions_seen: <span class="built_in">dict</span>[<span class="built_in">str</span>, <span class="built_in">dict</span>[<span class="built_in">str</span>, <span class="built_in">int</span>]] = field(</span><br><span class="line">        default_factory=<span class="keyword">lambda</span>: defaultdict(<span class="keyword">lambda</span>: defaultdict(<span class="built_in">int</span>))</span><br><span class="line">    )</span><br><span class="line"></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">run</span>(<span class="params">self, initial_writes: <span class="built_in">dict</span>[<span class="built_in">str</span>, <span class="type">Any</span>], recursion_limit: <span class="built_in">int</span> = <span class="number">10</span></span>) -&gt; <span class="built_in">dict</span>[<span class="built_in">str</span>, <span class="type">Any</span>]:</span><br><span class="line">        <span class="comment"># 初始输入写入并推进版本</span></span><br><span class="line">        <span class="keyword">for</span> ch, val <span class="keyword">in</span> initial_writes.<span class="title function_ invoke__">items</span>():</span><br><span class="line">            <span class="keyword">if</span> <span class="variable language_">self</span>.<span class="property">channel</span>s[ch].<span class="title function_ invoke__">update</span>([val]):</span><br><span class="line">                <span class="variable language_">self</span>.<span class="property">channel_version</span>s[ch] += <span class="number">1</span></span><br><span class="line"></span><br><span class="line">        <span class="keyword">for</span> step <span class="keyword">in</span> <span class="built_in">range</span>(recursion_limit):</span><br><span class="line">            <span class="comment"># 1. Plan: 仅激活“存在新未读触发通道版本”的 Actor</span></span><br><span class="line">            active = [</span><br><span class="line">                a <span class="keyword">for</span> a <span class="keyword">in</span> <span class="variable language_">self</span>.<span class="property">actors</span></span><br><span class="line">                <span class="keyword">if</span> <span class="built_in">any</span>(<span class="variable language_">self</span>.<span class="property">channel_version</span>s[c] &gt; <span class="variable language_">self</span>.<span class="property">versions_see</span>n[a.<span class="property">name</span>][c] <span class="keyword">for</span> c <span class="keyword">in</span> a.<span class="property">triggers</span>)</span><br><span class="line">            ]</span><br><span class="line">            <span class="keyword">if</span> <span class="keyword">not</span> active:</span><br><span class="line">                <span class="keyword">break</span></span><br><span class="line"></span><br><span class="line">            <span class="comment"># 2. Execute: 基于冻结快照执行，所有写入先缓冲（真实引擎中此处为线程池/asyncio 并发）</span></span><br><span class="line">            snapshot = &#123;name: ch.<span class="title function_ invoke__">get</span>() <span class="keyword">for</span> name, ch <span class="keyword">in</span> <span class="variable language_">self</span>.<span class="property">channels</span>.<span class="title function_ invoke__">items</span>()&#125;</span><br><span class="line">            pending_writes: <span class="built_in">dict</span>[<span class="built_in">str</span>, <span class="built_in">list</span>[<span class="type">Any</span>]] = defaultdict(<span class="built_in">list</span>)</span><br><span class="line">            <span class="keyword">for</span> actor <span class="keyword">in</span> active:</span><br><span class="line">                <span class="comment"># 记录本次观测到的输入版本，防止无新写入时重复触发</span></span><br><span class="line">                <span class="keyword">for</span> c <span class="keyword">in</span> actor.<span class="property">triggers</span>:</span><br><span class="line">                    <span class="variable language_">self</span>.<span class="property">versions_see</span>n[actor.<span class="property">name</span>][c] = <span class="variable language_">self</span>.<span class="property">channel_version</span>s[c]</span><br><span class="line">                outputs = actor.<span class="title function_ invoke__">fn</span>(snapshot)</span><br><span class="line">                <span class="keyword">for</span> ch, val <span class="keyword">in</span> outputs.<span class="title function_ invoke__">items</span>():</span><br><span class="line">                    pending_writes[ch].<span class="title function_ invoke__">append</span>(val)</span><br><span class="line"></span><br><span class="line">            <span class="comment"># 3. Update: 原子提交本超步所有写入，更新通道版本号</span></span><br><span class="line">            updated_channels = []</span><br><span class="line">            <span class="keyword">for</span> ch_name, vals <span class="keyword">in</span> pending_writes.<span class="title function_ invoke__">items</span>():</span><br><span class="line">                <span class="keyword">if</span> <span class="variable language_">self</span>.<span class="property">channel</span>s[ch_name].<span class="title function_ invoke__">update</span>(vals):</span><br><span class="line">                    <span class="variable language_">self</span>.<span class="property">channel_version</span>s[ch_name] += <span class="number">1</span></span><br><span class="line">                    updated_channels.<span class="title function_ invoke__">append</span>(ch_name)</span><br><span class="line"></span><br><span class="line">            <span class="built_in">print</span>(<span class="string">f&quot;[Superstep <span class="subst">&#123;step&#125;</span>] active=<span class="subst">&#123;[a.name <span class="keyword">for</span> a <span class="keyword">in</span> active]&#125;</span>, updated=<span class="subst">&#123;updated_channels&#125;</span>&quot;</span>)</span><br><span class="line">        <span class="keyword">else</span>:</span><br><span class="line">            <span class="keyword">raise</span> RuntimeError(<span class="string">f&quot;超过最大递归步数 recursion_limit=<span class="subst">&#123;recursion_limit&#125;</span>&quot;</span>)</span><br><span class="line"></span><br><span class="line">        <span class="keyword">return</span> &#123;name: ch.<span class="title function_ invoke__">get</span>() <span class="keyword">for</span> name, ch <span class="keyword">in</span> <span class="variable language_">self</span>.<span class="property">channels</span>.<span class="title function_ invoke__">items</span>()&#125;</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">if</span> __name__ == <span class="string">&quot;__main__&quot;</span>:</span><br><span class="line">    engine = MiniPregel(</span><br><span class="line">        channels=&#123;</span><br><span class="line">            <span class="string">&quot;topic&quot;</span>: LastValueChannel(),</span><br><span class="line">            <span class="string">&quot;notes&quot;</span>: BinaryOpChannel(<span class="keyword">lambda</span> a, b: a + b, initial=[]),</span><br><span class="line">        &#125;,</span><br><span class="line">        actors=[</span><br><span class="line">            <span class="comment"># 两个 Actor 同时订阅 topic，将在同一个 Superstep 0 并行执行并安全归约到 notes</span></span><br><span class="line">            Actor(<span class="string">&quot;web_search&quot;</span>, [<span class="string">&quot;topic&quot;</span>], <span class="keyword">lambda</span> s: &#123;<span class="string">&quot;notes&quot;</span>: [<span class="string">f&quot;web:<span class="subst">&#123;s[<span class="string">&#x27;topic&#x27;</span>]&#125;</span>&quot;</span>]&#125;),</span><br><span class="line">            Actor(<span class="string">&quot;doc_search&quot;</span>, [<span class="string">&quot;topic&quot;</span>], <span class="keyword">lambda</span> s: &#123;<span class="string">&quot;notes&quot;</span>: [<span class="string">f&quot;doc:<span class="subst">&#123;s[<span class="string">&#x27;topic&#x27;</span>]&#125;</span>&quot;</span>]&#125;),</span><br><span class="line">            Actor(<span class="string">&quot;summary&quot;</span>, [<span class="string">&quot;notes&quot;</span>], <span class="keyword">lambda</span> s: &#123;<span class="string">&quot;notes&quot;</span>: [<span class="string">f&quot;sum(<span class="subst">&#123;<span class="built_in">len</span>(s[<span class="string">&#x27;notes&#x27;</span>])&#125;</span>)&quot;</span>]&#125;),</span><br><span class="line">        ],</span><br><span class="line">    )</span><br><span class="line">    <span class="built_in">print</span>(<span class="string">&quot;Final:&quot;</span>, engine.<span class="title function_ invoke__">run</span>(&#123;<span class="string">&quot;topic&quot;</span>: <span class="string">&quot;Pregel&quot;</span>&#125;))</span><br></pre></td></tr></table></figure>
+
+<p>运行输出清晰展示了两步收敛轨迹：</p>
+<ul>
+<li><code>Superstep 0</code>: <code>web_search</code> 与 <code>doc_search</code> 同时看到新 <code>topic</code>，并发写入 <code>notes</code>，经 <code>BinaryOpChannel</code> 归约后推进 <code>notes</code> 版本；</li>
+<li><code>Superstep 1</code>: 仅 <code>summary</code> 因 <code>notes</code> 版本更新而被激活，执行后不再触发新下游，主循环自动收敛终止。</li>
+</ul>
+<hr>
+<h2 id="三、Channel-体系与-StateGraph-编译映射"><a href="#三、Channel-体系与-StateGraph-编译映射" class="headerlink" title="三、Channel 体系与 StateGraph 编译映射"></a>三、Channel 体系与 <code>StateGraph</code> 编译映射</h2><h3 id="3-1-LangGraph-内置核心-Channel-类型"><a href="#3-1-LangGraph-内置核心-Channel-类型" class="headerlink" title="3.1 LangGraph 内置核心 Channel 类型"></a>3.1 LangGraph 内置核心 Channel 类型</h3><table>
+<thead>
+<tr>
+<th align="left">Channel 类型</th>
+<th align="left">多写并发行为（同超步 $&gt;1$ 次写入）</th>
+<th align="left">跨超步生命周期</th>
+<th align="left">典型用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong><code>LastValue</code></strong></td>
+<td align="left"><strong>抛错</strong>（<code>InvalidUpdateError</code>）</td>
+<td align="left">持久保留</td>
+<td align="left">默认普通状态字段（未指定 Reducer）</td>
+</tr>
+<tr>
+<td align="left"><strong><code>BinaryOperatorAggregate</code></strong></td>
+<td align="left">按顺序执行 <code>reducer(acc, v)</code> 聚合</td>
+<td align="left">持久保留</td>
+<td align="left"><code>Annotated[list, add]</code>、<code>add_messages</code></td>
+</tr>
+<tr>
+<td align="left"><strong><code>Topic</code></strong></td>
+<td align="left">全部收集为列表（可选 <code>accumulate</code>）</td>
+<td align="left">累加或每超步清空</td>
+<td align="left">事件流、并行结果收集</td>
+</tr>
+<tr>
+<td align="left"><strong><code>EphemeralValue</code></strong></td>
+<td align="left">取决于 <code>guard</code>（默认禁多写）</td>
+<td align="left"><strong>仅存活 1 个超步，随后清空</strong></td>
+<td align="left"><strong>普通边 &#x2F; 条件边的控制流触发信号</strong></td>
+</tr>
+<tr>
+<td align="left"><strong><code>NamedBarrierValue</code></strong></td>
+<td align="left">收集命名发送者到达标记</td>
+<td align="left"><strong>全部声明上游到达后才可用并触发</strong></td>
+<td align="left">多分支 Fan-in 同步等待屏障</td>
+</tr>
+<tr>
+<td align="left"><strong><code>AnyValue</code></strong></td>
+<td align="left">允许并发多写，仅保留最后一个值</td>
+<td align="left">持久保留</td>
+<td align="left">幂等&#x2F;可覆盖的状态字段</td>
+</tr>
+<tr>
+<td align="left"><strong><code>UntrackedValue</code></strong></td>
+<td align="left">允许覆盖，或按 <code>guard</code> 校验</td>
+<td align="left"><strong>不写入 Checkpoint</strong></td>
+<td align="left">运行期句柄、不可序列化临时对象</td>
+</tr>
+</tbody></table>
+<h3 id="3-2-StateGraph-是如何编译为-Pregel-的？"><a href="#3-2-StateGraph-是如何编译为-Pregel-的？" class="headerlink" title="3.2 StateGraph 是如何编译为 Pregel 的？"></a>3.2 <code>StateGraph</code> 是如何编译为 <code>Pregel</code> 的？</h3><p>理解以下映射关系，就能看透几乎所有 LangGraph “奇怪报错”的底层原因：</p>
+<table>
+<thead>
+<tr>
+<th align="left"><code>StateGraph</code> 高层 API</th>
+<th align="left">底层 <code>Pregel</code> 编译产物</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left">普通字段 <code>count: int</code></td>
+<td align="left"><code>LastValue</code> Channel（因此两并行节点同时返回 <code>&#123;&quot;count&quot;: 1&#125;</code> 会报并发写入冲突！）</td>
+</tr>
+<tr>
+<td align="left"><code>msgs: Annotated[list, add_messages]</code></td>
+<td align="left"><code>BinaryOperatorAggregate</code> Channel，绑定 <code>add_messages</code> Reducer</td>
+</tr>
+<tr>
+<td align="left"><code>add_edge(&quot;A&quot;, &quot;B&quot;)</code></td>
+<td align="left">自动合成内部控制通道（如 <code>branch:to:B</code>），A 写该通道，B 订阅并触发</td>
+</tr>
+<tr>
+<td align="left"><code>add_edge([&quot;A&quot;, &quot;B&quot;], &quot;C&quot;)</code>（多路汇聚）</td>
+<td align="left">自动合成 <strong><code>NamedBarrierValue</code></strong> 通道，等待 A 和 B 都到达后才触发 C（即使 A、B 耗时不同处于不同超步）</td>
+</tr>
+<tr>
+<td align="left"><code>add_conditional_edges(&quot;A&quot;, router)</code></td>
+<td align="left">在 A 的输出 Writer 中挂接 <code>router</code> 函数，动态向匹配目标的 <code>branch:to:*</code> 写入</td>
+</tr>
+<tr>
+<td align="left"><code>END</code></td>
+<td align="left">节点不向任何被订阅的控制通道写入，下一个超步自然无活跃任务而停机</td>
+</tr>
+</tbody></table>
+<div class="note info flat"><p>细节区分：<strong><code>add_edge(&quot;A&quot;, &quot;C&quot;)</code> + <code>add_edge(&quot;B&quot;, &quot;C&quot;)</code>（两条独立边）</strong> 与 <strong><code>add_edge([&quot;A&quot;, &quot;B&quot;], &quot;C&quot;)</code>（单条多源等待边）</strong> 语义不同！前者各自创建独立触发器，可能使 C 执行两次；后者编译为 <code>NamedBarrierValue</code> 屏障，保证 C <strong>仅在 A 和 B 均完成后执行一次</strong>。</p>
+</div>
+
+<hr>
+<h2 id="四、动态路由、容错恢复与-Human-in-the-Loop"><a href="#四、动态路由、容错恢复与-Human-in-the-Loop" class="headerlink" title="四、动态路由、容错恢复与 Human-in-the-Loop"></a>四、动态路由、容错恢复与 Human-in-the-Loop</h2><h3 id="4-1-两种动态控制原语：Send-与-Command"><a href="#4-1-两种动态控制原语：Send-与-Command" class="headerlink" title="4.1 两种动态控制原语：Send 与 Command"></a>4.1 两种动态控制原语：<code>Send</code> 与 <code>Command</code></h3><ul>
+<li><strong><code>Send(node, arg)</code>（动态 Fan-out &#x2F; Map-Reduce）</strong>：突破静态图中“节点只能读取全局共享 State”的限制。例如在规划节点返回 <code>[Send(&quot;worker&quot;, &#123;&quot;item&quot;: x&#125;) for x in items]</code>，Pregel 会在下一超步为每个 <code>Send</code> 创建一个独立的 <strong>PUSH 任务</strong>，各自拥有隔离的局部输入载荷 <code>arg</code>，执行完成后通过 Reducer（<code>BinaryOperatorAggregate</code>）汇入全局状态。</li>
+<li><strong><code>Command(update=..., goto=...)</code></strong>：允许节点内部同时完成“<strong>状态写入（<code>update</code>）</strong>”与“<strong>动态跳转目标指定（<code>goto</code>）</strong>”，适用于多 Agent 协作交接（Handoff）与 <code>interrupt</code> 后的恢复注入（<code>Command(resume=...)</code>）。</li>
+</ul>
+<h3 id="4-2-pending-writes-如何支撑局部故障恢复与-HITL"><a href="#4-2-pending-writes-如何支撑局部故障恢复与-HITL" class="headerlink" title="4.2 pending_writes 如何支撑局部故障恢复与 HITL"></a>4.2 <code>pending_writes</code> 如何支撑局部故障恢复与 HITL</h3><p>当同一个超步中存在多个并发节点（例如节点 A 调用搜索 API 成功，节点 B 调用不稳定外部接口超时抛错），传统无状态重试必须从头重跑整个超步甚至整张图；而 LangGraph Pregel 的 <strong>Checkpoint + <code>pending_writes</code></strong> 机制提供了精准的增量容错：</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    sequenceDiagram
+    participant Loop as Pregel 主循环
+    participant A as 节点 A（已成功）
+    participant B as 节点 B（失败&#x2F;中断）
+    participant CP as Checkpointer
+
+    Loop-&gt;&gt;A: Superstep s 并行启动
+    Loop-&gt;&gt;B: Superstep s 并行启动
+    A--&gt;&gt;Loop: 返回写入 write_A
+    Loop-&gt;&gt;CP: 立即落盘 pending_writes[(A, write_A)]
+    B--xLoop: 抛出网络异常 &#x2F; 触发 interrupt()
+    Loop-&gt;&gt;CP: 持久化当前超步进度（不推进至 s+1）
+    Note over Loop,CP: 故障恢复 &#x2F; 用户审批后 Resume
+    Loop-&gt;&gt;CP: 读取 Checkpoint + 已落盘 pending_writes
+    Note right of Loop: 跳过节点 A（直接复用 write_A）
+    Loop-&gt;&gt;B: 仅重新执行节点 B
+    B--&gt;&gt;Loop: 返回写入 write_B
+    Loop-&gt;&gt;CP: 原子合并 [write_A, write_B]，提交 Checkpoint(s+1)
+  </pre></div>
+
+<ul>
+<li><strong>Time Travel（时间旅行）</strong>：由于每个超步边界都持久化了完整快照（<code>checkpoint_id</code> 链式回溯），调用方可以通过指定历史 <code>checkpoint_id</code> 并配合 <code>update_state</code> 分叉（Fork）出全新的执行分支，实现精确回放与 A&#x2F;B 对比调试。</li>
+<li><strong>Human-in-the-Loop（<code>interrupt</code>）</strong>：节点内部调用 <code>interrupt(payload)</code> 本质上是抛出一个特殊的受控中断信号（<code>GraphInterrupt</code>），使 Pregel 主循环安全挂起并落盘当前进度与已完成的 <code>pending_writes</code>；待人类审批后以 <code>Command(resume=value)</code> 重入时，该节点从头重执行并在同一 <code>interrupt()</code> 调用点直接拿到 <code>value</code>。</li>
+</ul>
+<div class="note info flat"><p><strong>关键工程警示（幂等性要求）</strong>：因为 <code>interrupt()</code> 恢复时是<strong>从当前节点的开头重新执行</strong>（仅在 <code>interrupt()</code> 处返回注入值，并不会真正冻结 Python 栈帧），所以<strong>严禁将带不可逆副作用的代码（如扣款、发邮件、创建订单）放在 <code>interrupt()</code> 之前的同一节点内</strong>！正确做法是将副作用拆分为独立下游节点，或严格确保副作用幂等。</p>
+</div>
+
+<hr>
+<h2 id="五、生产实践中的高频陷阱与调优"><a href="#五、生产实践中的高频陷阱与调优" class="headerlink" title="五、生产实践中的高频陷阱与调优"></a>五、生产实践中的高频陷阱与调优</h2><table>
+<thead>
+<tr>
+<th align="left">陷阱 &#x2F; 现象</th>
+<th align="left">底层根因</th>
+<th align="left">工程解决方案</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong><code>InvalidUpdateError: Can receive only one value per step</code></strong></td>
+<td align="left">多个并行节点在同一超步写入了同一个未定义 Reducer 的 <code>LastValue</code> 字段</td>
+<td align="left">若属合法多写汇聚，改用 <code>Annotated[T, reducer]</code>（<code>BinaryOperatorAggregate</code>）；若仅单个节点应改写，检查图拓扑是否误触发并发</td>
+</tr>
+<tr>
+<td align="left"><strong><code>GraphRecursionError</code> 异常终止</strong></td>
+<td align="left">条件边循环未设置明确退出条件，或总超步数超过默认限制</td>
+<td align="left">检查路由终止条件；复杂长流程 Agent 在 <code>config=&#123;&quot;recursion_limit&quot;: N&#125;</code> 中显式设置合理上限</td>
+</tr>
+<tr>
+<td align="left"><strong>同超步“木桶效应”（Straggler）拖慢吞吐</strong></td>
+<td align="left">BSP 同步屏障要求等最慢的一个并行节点完成，才能进入 Update 与下一超步</td>
+<td align="left">为慢节点设置严格超时（Timeout）与降级策略；必要时将异构长短任务解耦为独立异步子图或队列</td>
+</tr>
+<tr>
+<td align="left"><strong>并行写入 Reducer 结果顺序不稳定</strong></td>
+<td align="left">尽管 Pregel 会按任务 ID 等确定性策略排序提交，但业务 Reducer 若假设“谁先完成谁在前”则易产生误解</td>
+<td align="left">设计<strong>满足结合律&#x2F;交换律</strong>或按显式时间戳&#x2F;唯一键归约的 Reducer（例如 <code>add_messages</code> 按 <code>id</code> 去重合并）</td>
+</tr>
+<tr>
+<td align="left"><strong>Checkpoint 数据库急剧膨胀</strong></td>
+<td align="left">每个超步都记录状态快照，若 State 中塞入 MB 级原始文档&#x2F;Base64 图片，写入带宽与存储呈倍增</td>
+<td align="left">State 中仅保存**轻量引用句柄（URL &#x2F; 对象存储 Key &#x2F; 记录 ID）**与结构化摘要；生产使用 <code>AsyncPostgresSaver</code> 并配置 TTL 清理策略</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="六、总结"><a href="#六、总结" class="headerlink" title="六、总结"></a>六、总结</h2><p><strong>LangGraph 的 Pregel 引擎</strong>用一套高度克制且数学严谨的模型解决了 Agent 工作流最棘手的工程难题：<strong>BSP 三阶段超步</strong>用同步隔离换取并发确定性，**typed <code>BaseChannel</code> + 版本追踪（<code>channel_versions</code> &#x2F; <code>versions_seen</code>）**统一了数据状态与控制流触发，而 <strong>每超步不可变 Checkpoint + <code>pending_writes</code></strong> 则为长周期 Agent 提供了原生容错、时间旅行与 Human-in-the-Loop 能力。理解这三层抽象之后，无论是排查 <code>InvalidUpdateError</code>、设计 Map-Reduce <code>Send</code> 扇出，还是优化并发延迟与 Checkpoint 成本，都能做到追本溯源、游刃有余。</p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg">TeaTang</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://blog.tbf1211.xx.kg/2eabc3fd0bfb/">https://blog.tbf1211.xx.kg/2eabc3fd0bfb/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://blog.tbf1211.xx.kg" target="_blank">1024 维度</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/AI/">AI</a><a class="post-meta__tags" href="/tags/LLM/">LLM</a><a class="post-meta__tags" href="/tags/2026/">2026</a></div><div class="post-share"><div class="social-share" data-image="/img/cover/default_cover-22.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/0d177e0002e6/" title="程序错误处理详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-17.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">程序错误处理详解</div></div><div class="info-2"><div class="info-item-1"> 在软件开发中，程序错误是不可避免的。无论是用户输入错误、系统资源耗尽、网络连接中断，还是代码本身的逻辑缺陷，都可能导致程序无法按预期运行。错误处理 (Error Handling) 是构建健壮、可靠和高质量软件的关键环节，它定义了程序在遇到问题时如何响应、如何从错误中恢复，或如何优雅地终止。一个设计良好的错误处理机制不仅能提高程序的稳定性，还能改善用户体验，并有助于故障诊断。  核心思想：预见并管理程序执行过程中可能出现的异常情况，以确保系统在面对挑战时能够保持稳定性、可靠性，并提供清晰的反馈。    一、为什么需要错误处理？软件系统在运行过程中会遇到各种不可预测的情况，这些情况可能导致程序偏离其预期行为。例如：  外部因素：文件读写失败（文件不存在、权限不足）、网络连接中断、数据库服务不可用、第三方API返回错误。 用户输入：输入格式不正确、值超出合法范围。 资源限制：内存不足、磁盘空间不足。 程序逻辑错误：空指针引用、数组越界、除以零等。  如果不进行适当的错误处理，这些问题可能导致程序崩溃、数据损坏、安全漏洞，甚至影响整个系统的稳定性。因此，错误处理是构建可靠、可维护和用...</div></div></div></a><a class="pagination-related" href="/a90dd53e3ba4/" title="Protocol Buffers 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-31.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">Protocol Buffers 详解</div></div><div class="info-2"><div class="info-item-1"> Protocol Buffers (Protobuf) 是 Google 开发的一种语言无关、平台无关、可扩展的序列化数据结构的方法。它旨在替代 XML 等数据交换格式，以实现更小、更快、更简单的数据传输。Protobuf 允许开发者定义数据结构（称为 message），并通过生成的代码，以高效的二进制格式序列化这些数据，或从二进制格式反序列化回原始数据结构。它广泛应用于微服务间的通信、数据存储以及网络协议定义等场景，尤其是 Google 自家的 gRPC 框架更是以 Protobuf 作为其默认的接口定义语言和数据交换格式。  核心思想：通过简洁的 .proto 文件定义数据结构，然后通过代码生成工具将其转换为特定语言的高效代码，实现紧凑、快速的二进制数据序列化和反序列化，支持强大的 Schema 演进和跨语言互操作性。    一、为什么需要 Protocol Buffers？在分布式系统和微服务架构中，不同服务之间的数据交换是核心环节。传统的数据交换格式，如 JSON 或 XML，存在以下一些问题：  性能瓶颈：文本格式解析速度相对较慢，对于大量数据或高并发场景，CPU 消...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/f81cd5f03afb/" title="Multi-Agent 系统详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-16.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-03-14</div><div class="info-item-2">Multi-Agent 系统详解</div></div><div class="info-2"><div class="info-item-1"> Multi-Agent 系统 (Multi-Agent System, MAS) 是人工智能领域的一种范式，它由多个相互交互的智能体 (Agent) 组成，旨在共同解决单个智能体难以独立完成的复杂问题。在大型语言模型 (LLMs) 的背景下，Multi-Agent 系统通常指的是将多个基于 LLM 的智能体通过定义明确的角色、通信协议和协调机制连接起来，使它们能够分工协作、互相提问、信息共享、甚至进行竞争，最终实现一个更宏大的目标。这种模式模仿了人类团队协作或社会组织的运作方式，显著提升了 LLM 处理复杂、多方面任务的能力，突破了单一 LLM 在知识广度、推理深度、任务并行化和决策鲁棒性方面的局限。  核心思想：  分工与协作：将复杂任务分解为多个子任务，由不同角色和专长的 Agent 并行或顺序处理。 专门化：每个 Agent 扮演特定角色，具备特定能力（如知识、工具使用），避免单一 LLM 的“认知超载”。 通信与协调：Agent 之间通过消息传递进行信息共享、请求帮助或结果汇总。 突破能力边界：通过群体智能解决超越任何单个 Agent 能力范围的问题。 模拟社会交互：借...</div></div></div></a><a class="pagination-related" href="/61b4b180783f/" title="LlamaIndex Workflow 事件驱动编排详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-16.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-02-09</div><div class="info-item-2">LlamaIndex Workflow 事件驱动编排详解</div></div><div class="info-2"><div class="info-item-1"> LlamaIndex Workflow 是基于 Python asyncio 与强类型事件驱动架构（Event-Driven Architecture）的异步编排引擎。它摒弃了传统链式框架中显式硬编码的边（Edge）配置，转而通过 @step 装饰器函数的输入&#x2F;输出类型注解隐式定义执行拓扑，原生支持条件分支、循环重试、动态并发扇出&#x2F;扇入、实时事件流、人机协同（HITL）与上下文持久化。  包结构演进说明：Workflow 最初内置于 llama_index.core.workflow 中，现已拆分为独立的开源包 llama-index-workflows（顶级导入路径为 workflows），可完全脱离 LLM 或 RAG 依赖独立运行。新项目推荐直接使用 workflows（pip install llama-index-workflows）；旧版代码通过 llama_index.core.workflow 仍保持兼容重导出。另外，新版 Context 统一通过 ctx.store（await ctx.store.set/get）访问共享状态，替代了早期已...</div></div></div></a><a class="pagination-related" href="/03a68c17a565/" title="Agent 核心执行闭环详解：Think、Act、Observe 与 Answer"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-04.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-02-11</div><div class="info-item-2">Agent 核心执行闭环详解：Think、Act、Observe 与 Answer</div></div><div class="info-2"><div class="info-item-1"> Think–Act–Observe–Answer（思考—行动—观察—回答） 是现代大语言模型智能体（LLM Agent）最核心的单智能体运行时执行闭环。它将原本无状态、单次前向推理的 LLM，嵌入由宿主程序（Agent Harness &#x2F; Runtime）驱动的迭代循环中，使其能够感知目标缺口、调用外部工具作用于真实环境、吸收反馈并动态修正决策，最终收敛至有证据支撑的答复。  关键认知边界：LLM 本身永远不会“执行”任何外部操作。 LLM 唯一能做的事是依据当前上下文生成文本或结构化的调用意图（Tokens）；真正驱动状态流转、工具调度、权限校验、异常捕获与终止控制的是外部的 Agent 运行时循环。   一、核心概念与形式化执行模型1.1 阶段定义与基础术语在深入各阶段细节前，先明确构成完整闭环的六个基本概念：  Think（思考）：基于用户目标与历史交互轨迹进行状态评估、任务拆解与下一步策略决策，判定是继续调用工具还是终止循环并作答。 Act（行动）：由模型生成符合 Schema 约束的行动指令（Action Emission），并交由运行时在真实或沙盒环境中执...</div></div></div></a><a class="pagination-related" href="/af35dccdb35c/" title="Reflection 模式详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-15.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-03-12</div><div class="info-item-2">Reflection 模式详解</div></div><div class="info-2"><div class="info-item-1"> Reflection (反思) 模式是一种先进的提示工程和代理设计技术，旨在赋予大型语言模型 (LLMs) 自我评估、自我批评和自我改进的能力。其核心思想是让 LLM 不仅仅是生成一个初始答案或行动序列，而是进一步审查其自身的输出或执行过程，识别潜在的错误、不足或改进空间，并利用这些反思性的洞察来迭代地修正和完善自己的生成结果或行动计划。这种模式模仿了人类在解决问题时“回顾过去、吸取教训”的过程，显著提升了 LLM 在复杂任务上的准确性、鲁棒性和可靠性。  核心思想：  自我评估：LLM 能够审视自己的输出或行动。 错误识别：发现生成内容或执行过程中的不足。 迭代改进：利用反思结果指导下一轮的生成或行动。 增强性能：有效提升复杂推理、代码生成、创意写作、事实性问答等的质量和准确性。 降低“幻觉”：通过自我检查机制，减少不准确或虚构的内容。     一、为什么需要 Reflection 模式？LLM 固有限制尽管 LLM 在生成高质量文本方面表现出色，但它们仍存在一些固有的限制，这些限制催生了 Reflection 模式的需求：  “幻觉”现象：LLM 有时会生成听起来合理但实际...</div></div></div></a><a class="pagination-related" href="/2bb96106e182/" title="HNSW (Hierarchical Navigable Small Worlds) 详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-12.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-05-30</div><div class="info-item-2">HNSW (Hierarchical Navigable Small Worlds) 详解</div></div><div class="info-2"><div class="info-item-1"> Hierarchical Navigable Small Worlds (HNSW) 是一种高效的近似最近邻 (Approximate Nearest Neighbor, ANN) 搜索算法。它通过构建一个多层图结构来在多维空间中快速查找与查询点最相似的数据点。HNSW 结合了分层结构（hierarchical）和跳表（skip-list）的思想，旨在克服高维空间中精确最近邻搜索的“维数灾难”问题，同时保持较高的搜索精度和查询速度。  核心思想：将高维向量空间中的搜索问题转化为在多层图结构上的路径导航问题，通过“粗粒度”的顶层快速定位到大致区域，再通过“细粒度”的底层精确搜索局部最近邻。   一、为什么需要 HNSW？ANN 算法的背景在向量数据库中，核心任务是在一个包含数百万甚至数十亿高维向量的数据集中，找到与给定查询向量最相似的 $K$ 个向量（即 K-Nearest Neighbors, K-NN）。 传统的精确 K-NN 搜索方法，如通过计算查询向量与所有存储向量的欧氏距离或余弦相似度进行全量扫描，其时间复杂度为 $O(N \cdot D)$，其中 $N$ 是向量总数，...</div></div></div></a><a class="pagination-related" href="/ee87ba02367b/" title="Plan-and-Execute 模式详解"><img class="cover" src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-30.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-03-10</div><div class="info-item-2">Plan-and-Execute 模式详解</div></div><div class="info-2"><div class="info-item-1"> Plan-and-Execute (计划与执行) 模式是一种高级的提示工程策略，它旨在进一步提升大型语言模型 (LLMs) 处理复杂、多步骤任务的能力，特别是在需要长期规划和严格执行的场景中。相较于 ReAct 模式在每个步骤中同时进行推理和行动的紧密耦合，Plan-and-Execute 模式将任务解耦为两个明确的阶段：首先，LLM 作为一个“高层规划者”制定一个详细的行动计划；然后，LLM 作为“执行器”逐一执行计划中的每个步骤，并根据执行结果进行局部调整，但通常不偏离整体计划。这种明确的分离有助于解决 ReAct 模式在面对非常复杂或需要深思熟虑的任务时可能出现规划不连贯的问题，提升任务完成的鲁棒性和效率。  核心思想：  两阶段分离：任务分为 “规划 (Plan)” 和 “执行 (Execute)” 两个独立阶段。 规划阶段：LLM 专注于高层抽象，生成一个详尽的多步骤行动大纲。 执行阶段：LLM 按照规划逐步执行，每一步可能涉及 ReAct 模式的 Thought -&gt; Action -&gt; Observation 循环。 增强稳定性：先有计划，后有行动，减...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/loading.gif" data-lazy-src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">TeaTang</div><div class="author-info-description"></div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">754</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">275</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">107</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/teatang"><i class="fab fa-github"></i><span>GitHub主页</span></a><div class="card-info-social-icons"><a class="social-icon" href="mailto:tea.tang1211@gmail.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">网站更多功能即将上线，敬请期待！</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E7%90%86%E8%AE%BA%E8%B5%B7%E6%BA%90%E4%B8%8E%E6%A0%B8%E5%BF%83%E6%A6%82%E5%BF%B5%E5%AE%9A%E4%B9%89"><span class="toc-text">一、理论起源与核心概念定义</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-1-%E4%B8%8E-Google-%E5%8E%9F%E7%89%88-Pregel-%E7%9A%84%E5%BC%82%E5%90%8C"><span class="toc-text">1.1 与 Google 原版 Pregel 的异同</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-2-%E5%85%B3%E9%94%AE%E6%A6%82%E5%BF%B5%E5%AE%9A%E4%B9%89"><span class="toc-text">1.2 关键概念定义</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E6%A0%B8%E5%BF%83%E6%89%A7%E8%A1%8C%E6%A8%A1%E5%9E%8B%EF%BC%9A%E4%B8%89%E9%98%B6%E6%AE%B5%E8%B6%85%E6%AD%A5%EF%BC%88Superstep%EF%BC%89"><span class="toc-text">二、核心执行模型：三阶段超步（Superstep）</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E8%A7%A6%E5%8F%91%E6%9D%A1%E4%BB%B6%E7%9A%84%E5%BD%A2%E5%BC%8F%E5%8C%96%E5%AE%9A%E4%B9%89"><span class="toc-text">2.1 触发条件的形式化定义</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-%E4%B8%BA%E4%BB%80%E4%B9%88%E5%90%8C%E8%B6%85%E6%AD%A5%E5%86%85%E5%BF%85%E9%A1%BB%E2%80%9C%E8%AF%BB%E5%86%99%E9%9A%94%E7%A6%BB%E2%80%9D%EF%BC%9F"><span class="toc-text">2.2 为什么同超步内必须“读写隔离”？</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-3-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C%E5%8F%82%E8%80%83%E6%A8%A1%E5%9E%8B%EF%BC%88Python%EF%BC%89"><span class="toc-text">2.3 最小可运行参考模型（Python）</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81Channel-%E4%BD%93%E7%B3%BB%E4%B8%8E-StateGraph-%E7%BC%96%E8%AF%91%E6%98%A0%E5%B0%84"><span class="toc-text">三、Channel 体系与 StateGraph 编译映射</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-LangGraph-%E5%86%85%E7%BD%AE%E6%A0%B8%E5%BF%83-Channel-%E7%B1%BB%E5%9E%8B"><span class="toc-text">3.1 LangGraph 内置核心 Channel 类型</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-StateGraph-%E6%98%AF%E5%A6%82%E4%BD%95%E7%BC%96%E8%AF%91%E4%B8%BA-Pregel-%E7%9A%84%EF%BC%9F"><span class="toc-text">3.2 StateGraph 是如何编译为 Pregel 的？</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E5%8A%A8%E6%80%81%E8%B7%AF%E7%94%B1%E3%80%81%E5%AE%B9%E9%94%99%E6%81%A2%E5%A4%8D%E4%B8%8E-Human-in-the-Loop"><span class="toc-text">四、动态路由、容错恢复与 Human-in-the-Loop</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-%E4%B8%A4%E7%A7%8D%E5%8A%A8%E6%80%81%E6%8E%A7%E5%88%B6%E5%8E%9F%E8%AF%AD%EF%BC%9ASend-%E4%B8%8E-Command"><span class="toc-text">4.1 两种动态控制原语：Send 与 Command</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-pending-writes-%E5%A6%82%E4%BD%95%E6%94%AF%E6%92%91%E5%B1%80%E9%83%A8%E6%95%85%E9%9A%9C%E6%81%A2%E5%A4%8D%E4%B8%8E-HITL"><span class="toc-text">4.2 pending_writes 如何支撑局部故障恢复与 HITL</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E7%94%9F%E4%BA%A7%E5%AE%9E%E8%B7%B5%E4%B8%AD%E7%9A%84%E9%AB%98%E9%A2%91%E9%99%B7%E9%98%B1%E4%B8%8E%E8%B0%83%E4%BC%98"><span class="toc-text">五、生产实践中的高频陷阱与调优</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">六、总结</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-13.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景"/></a><div class="content"><a class="title" href="/e7128cc9fdc9/" title="黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景">黎曼猜想（Riemann Hypothesis）核心原理解析与数学图景</a><time datetime="2026-11-19T22:24:00.000Z" title="发表于 2026-11-20 06:24:00">2026-11-20</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-21.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Rust GPUI 架构解析与高性能原生 GUI 研发指南"/></a><div class="content"><a class="title" href="/bc5a1b431f38/" title="Rust GPUI 架构解析与高性能原生 GUI 研发指南">Rust GPUI 架构解析与高性能原生 GUI 研发指南</a><time datetime="2026-10-27T22:24:00.000Z" title="发表于 2026-10-28 06:24:00">2026-10-28</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-17.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入"/></a><div class="content"><a class="title" href="/61587e5b340d/" title="Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入">Apache Spark 与 MySQL 交互深度解析：数据读取、并行优化与高效写入</a><time datetime="2026-10-25T22:24:00.000Z" title="发表于 2026-10-26 06:24:00">2026-10-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-26.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark SQL 核心原理解析与实战操作指南"/></a><div class="content"><a class="title" href="/bc97fefe6f58/" title="Apache Spark SQL 核心原理解析与实战操作指南">Apache Spark SQL 核心原理解析与实战操作指南</a><time datetime="2026-10-23T22:24:00.000Z" title="发表于 2026-10-24 06:24:00">2026-10-24</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析"><img src="/img/loading.gif" data-lazy-src="/img/cover/default_cover-27.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Apache Spark (Scala) 核心接口与算子深度解析"/></a><div class="content"><a class="title" href="/f8420f1ee807/" title="Apache Spark (Scala) 核心接口与算子深度解析">Apache Spark (Scala) 核心接口与算子深度解析</a><time datetime="2026-10-21T22:24:00.000Z" title="发表于 2026-10-22 06:24:00">2026-10-22</time></div></div></div></div></div></div></main><footer id="footer" style="background-image: url(/img/cover/default_cover-22.jpg);"><div class="footer-flex"><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">我的轨迹</div><div class="footer-flex-content"><a href="/archives/2023/" target="_blank" title="🆕 2023">🆕 2023</a><a href="/archives/2024/" target="_blank" title="🆒 2024">🆒 2024</a><a href="/archives/2025/" target="_blank" title="👨‍👩‍👦 2025">👨‍👩‍👦 2025</a><a href="/archives/2026/" target="_blank" title="🆙 2026">🆙 2026</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">维度</div><div class="footer-flex-content"><a href="/categories/" target="_blank" title="📁 分类">📁 分类</a><a href="/tags/" target="_blank" title="🔖 标签">🔖 标签</a><a href="/categories/" target="_blank" title="📽️ 时间线">📽️ 时间线</a></div></div></div><div class="footer-flex-items"><div class="footer-flex-item"><div class="footer-flex-title">其他</div><div class="footer-flex-content"><a href="/shuoshuo" target="_blank" title="💬 说说">💬 说说</a></div></div></div></div><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2023 - 2026 By TeaTang</span><span class="framework-info"><span class="footer-separator">|</span><span>框架 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://hexo.io">Hexo</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.7.3"></script><script src="/js/main.js?v=5.7.3"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.15/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload@19.1.3/dist/lazyload.iife.min.js"></script><div class="js-pjax"><script>(() => {
+  const changeScriptToMath = article => {
+    article.querySelectorAll('script[type^="math/tex"]').forEach(el => {
+      const display = /mode=display/.test(el.type)
+      const node = document.createElement(display ? 'div' : 'span')
+      node.textContent = display
+        ? `$$${el.textContent}$$`
+        : `$${el.textContent}$`
+      el.parentNode.replaceChild(node, el)
+    })
+  }
+
+  const loadMathjax = () => {
+    const article = document.getElementById('article-container')
+    if (!article || article.querySelector('.hbe-container')) return
+    changeScriptToMath(article)
+
+    if (!window.MathJax) {
+      window.MathJax = {
+        loader: {
+          load: [
+            // Four font extension packages (optional)
+            //- '[tex]/bbm',
+            //- '[tex]/bboldx',
+            //- '[tex]/dsfont',
+            '[tex]/mhchem',
+            'ui/lazy'
+          ],
+          paths: {
+            'mathjax-newcm': '[mathjax]/../@mathjax/mathjax-newcm-font',
+
+            //- // Four font extension packages (optional)
+            //- 'mathjax-bbm-extension': '[mathjax]/../@mathjax/mathjax-bbm-font-extension',
+            //- 'mathjax-bboldx-extension': '[mathjax]/../@mathjax/mathjax-bboldx-font-extension',
+            //- 'mathjax-dsfont-extension': '[mathjax]/../@mathjax/mathjax-dsfont-font-extension',
+            'mathjax-mhchem-extension': '[mathjax]/../@mathjax/mathjax-mhchem-font-extension'
+          }
+        },
+        output: {
+          font: 'mathjax-newcm',
+        },
+        tex: {
+          inlineMath: [['$', '$'], ['\\(', '\\)']],
+          tags: 'none',
+          packages: {
+            '[+]': [
+              'mhchem'
+            ]
+          }
+        },
+        chtml: {
+          scale: 1.1
+        },
+        options: {
+          lazyMargin: '200px',
+          enableMenu: true,
+          menuOptions: {
+            settings: {
+              enrich: false  // Turn off Braille and voice narration text automatic generation
+            }
+          },
+        }
+      }
+
+      const script = document.createElement('script')
+      script.src = 'https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-mml-chtml.min.js'
+      script.id = 'MathJax-script'
+      script.async = true
+      document.head.appendChild(script)
+    } else {
+      MathJax.typesetClear()
+      MathJax.typesetPromise([ article ])
+    }
+  }
+
+  btf.addGlobalFn('encrypt', loadMathjax, 'mathjax')
+  if (window.pjax) loadMathjax()
+  else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadMathjax)
+  else loadMathjax()
+})()</script><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}<\/body><\/html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (false) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@12.4.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (theme in value) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const destroyChart = canvas => {
+    const chart = canvas && window.Chart && Chart.getChart(canvas)
+    if (chart) chart.destroy()
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, destroy its chart and remove it to avoid rendering duplicates
+      if (existingCanvas) {
+        destroyChart(existingCanvas)
+        existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Destroy all charts before navigating away to avoid leaks
+  btf.addGlobalFn('pjaxSendOnce', () => {
+    document.querySelectorAll('.chartjs-wrap canvas').forEach(destroyChart)
+  }, 'chartjs')
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/btf.js"></script><script data-pjax src="/self/wordcloud.js"></script><canvas class="fireworks" mobile="false"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/fireworks.min.js"></script><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-ribbon.min.js" size="40" alpha="0.4" zIndex="1000" mobile="false" data-click="ture"></script><script id="canvas_nest" defer="defer" color="0,200,200" opacity="0.7" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js" defer="defer"></script><script>document.addEventListener('DOMContentLoaded', () => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([data-fancybox])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: false,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => {
+      try {
+        fn()
+      } catch (err) {
+        console.debug('Pjax callback failed:', err)
+      }
+    })
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      if (!item.parentNode) return
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || ''
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    const responseURL = e.request && e.request.responseURL
+    if (e.request && e.request.status === 404) {
+      true
+        ? pjax.loadUrl('/404.html')
+        : responseURL && (window.location.href = responseURL)
+    } else if (responseURL) {
+      window.location.href = responseURL
+    }
+  })
+})</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章" type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.7.3"></script></div></div></body></html>
